@@ -115,10 +115,12 @@ def _matches(model, audio, words, window):
         # release, so leave a short tail unless the next word comes first.
         onset = max(0.0, start / _RATE + int(first) * _STEP - _STEP)
         end = min(len(audio) / _RATE, start / _RATE + int(last) * _STEP + 0.10)
-        # Whisper can include a long silence in the first word. Only
-        # accept a large correction if it lands inside that word's span.
+        # Whisper sometimes assigns a pause to the following word and
+        # ends it just before speech. Allow one step of rounding at that
+        # edge, measured in samples to avoid floating-point boundary errors.
         word = words[index]
-        nearby = abs(onset - word.start) <= 0.8 or word.start <= onset <= min(word.end, word.start + 2)
+        within_span = round((onset - word.end) * _RATE) <= round(_STEP * _RATE)
+        nearby = abs(onset - word.start) <= 0.8 or (word.start <= onset <= word.start + 2 and within_span)
         if confidence >= 0.5 and nearby:
             if abs(end - word.end) > 0.8:
                 end = max(onset + _STEP, word.end)

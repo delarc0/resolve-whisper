@@ -73,6 +73,18 @@ class Alignment(unittest.TestCase):
         alignment.align_swedish([s], self.audio)
         self.assertEqual((s.start, s.end), (0.1, 0.35))
 
+    def test_pause_can_end_one_model_step_after_whispers_word_boundary(self):
+        # The decoder can include the silence in "och" and end the word
+        # just before its first sound. Allow for one 20 ms timing step.
+        self.model.run.return_value = [logits(86, [(54, "O"), (56, "C"), (58, "H")])[None]]
+        s = segment(("och", 0, 1.04))
+        alignment.align_swedish([s], self.audio)
+        self.assertAlmostEqual(s.start, 1.06)
+        self.assertAlmostEqual(s.end, 1.26)
+        s = segment(("och", 0, 1.02))
+        alignment.align_swedish([s], self.audio)
+        self.assertEqual((s.start, s.end), (0, 1.02))
+
     def test_distant_match_cannot_pull_a_short_word_across_a_pause(self):
         self.model.run.return_value = [logits(60, [(50, "Ö")])[None]]
         s = segment(("Ö", 0, 0.35))
