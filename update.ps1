@@ -42,7 +42,10 @@ import msvcrt, os, tempfile
 path = os.path.join(tempfile.gettempdir(), 'resolve_whisper.lock')
 with open(path, 'a+b') as lock:
     lock.seek(0)
-    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        raise SystemExit(1)
 '@
     & $venvPy -I -c $probe
     if ($LASTEXITCODE -ne 0) {

@@ -5,6 +5,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+import venv
+
+import caption
 
 
 class TestUpdate(unittest.TestCase):
@@ -24,6 +28,7 @@ class TestUpdate(unittest.TestCase):
         setup = self.remote / ("setup." + ext)
         setup.write_text("exit 7\n" if windows else "#!/bin/sh\nexit 7\n")
         setup.chmod(0o755)
+        (self.remote / ".gitignore").write_text(".venv/\n")
         self.git("init", "--quiet", "-b", "main")
         self.git("add", ".")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
@@ -36,11 +41,29 @@ class TestUpdate(unittest.TestCase):
         subprocess.run(["git", *args], cwd=self.remote, check=True, timeout=15)
 
     def update(self):
-        proc = subprocess.run(self.command, cwd=self.checkout, capture_output=True,
+        env = dict(os.environ, TMPDIR=str(self.root), TEMP=str(self.root), TMP=str(self.root))
+        proc = subprocess.run(self.command, cwd=self.checkout, env=env, capture_output=True,
                               text=True, errors="replace", timeout=45)
         self.assertNotEqual(proc.returncode, 0)
         self.assertNotIn("Update complete", proc.stdout)
         return proc.stdout
+
+    def test_busy_install_stays_untouched_then_broken_edit_can_be_stashed(self):
+        venv.EnvBuilder(with_pip=False).create(self.checkout / ".venv")
+        broken = self.checkout / "caption.py"
+        broken.write_text("invalid python!")
+        with patch.object(caption, "LOCK_FILE", str(self.root / "resolve_whisper.lock")):
+            self.assertTrue(caption._acquire_run_lock())
+            try:
+                self.assertIn("caption", self.update())
+                self.assertTrue(broken.exists())
+                self.assertTrue(self.edit.exists())
+            finally:
+                caption._release_run_lock()
+        self.assertIn("git stash pop", self.update())
+        self.assertFalse(broken.exists())
+        subprocess.run(["git", "stash", "pop", "-q"], cwd=self.checkout, check=True, timeout=15)
+        self.assertEqual(broken.read_text(), "invalid python!")
 
     def test_failed_fetch_does_not_stash(self):
         self.remote.rename(self.root / "unavailable")
