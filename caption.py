@@ -160,7 +160,7 @@ def _sweep_stale_status_files(max_age_s: int = 86400):
             if name == keep:
                 continue
             if not (name.startswith("resolve_whisper_status.")
-                    and name.endswith(".json")):
+                    and name.endswith((".json", ".json.cancel"))):
                 continue
             path = os.path.join(directory, name)
             try:
@@ -317,6 +317,16 @@ def _write_status(stage: str, message: str = "", progress: int = -1):
     must never be observable, or Cancel silently no-ops.
     """
     import threading
+    # SIGTERM on Windows would terminate Python without restoring Deliver.
+    # Only the main thread may acknowledge the request and unwind the job.
+    if (sys.platform == "win32" and stage not in ("done", "error")
+            and threading.current_thread() is threading.main_thread()
+            and os.path.exists(STATUS_FILE + ".cancel")):
+        try:
+            os.unlink(STATUS_FILE + ".cancel")
+        except OSError:
+            pass
+        raise KeyboardInterrupt("Cancel requested")
     tmp_path = f"{STATUS_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         with open(tmp_path, "w", encoding="utf-8") as f:
@@ -328,7 +338,15 @@ def _write_status(stage: str, message: str = "", progress: int = -1):
                 "pid": os.getpid(),
                 "notice": _UPDATE_NOTICE,
             }, f)
-        os.replace(tmp_path, STATUS_FILE)
+        # A Windows reader can briefly block replacement of the status.
+        for retry in range(5):
+            try:
+                os.replace(tmp_path, STATUS_FILE)
+                break
+            except PermissionError:
+                if retry == 4:
+                    raise
+                time.sleep(0.02)
     except Exception as e:
         log.debug(f"status write failed: {e}")
         try:
@@ -369,6 +387,11 @@ def _spawn_progress_ui():
         return None
     try:
         _sweep_stale_status_files()
+        if sys.platform == "win32":
+            try:
+                os.unlink(STATUS_FILE + ".cancel")
+            except FileNotFoundError:
+                pass
         # Reset status file so the new UI process doesn't pick up a stale "done"
         _write_status("starting", "Connecting to Resolve...")
         # On Windows use pythonw.exe for the Tk window so it doesn't flash a
@@ -399,28 +422,26 @@ def _run_settings_dialog():
     dialog_script = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "settings_ui.py")
     if not os.path.exists(dialog_script):
-        log.error("settings_ui.py missing - reinstall (run setup.sh).")
-        return None
+        raise RuntimeError("settings_ui.py missing. Run setup again.")
     try:
         proc = subprocess.run(
             [sys.executable, dialog_script],
             capture_output=True, text=True,
         )
     except Exception as e:
-        log.error(f"Could not open the settings dialog: {e}")
-        return None
-    if proc.returncode == 1:
+        raise RuntimeError(f"Could not open the settings dialog: {e}") from e
+    if proc.returncode == 3:
         log.info("Cancelled from the settings dialog.")
         return None
+    if proc.returncode != 0:
+        raise RuntimeError(f"Settings dialog failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")
     for line in proc.stdout.splitlines():
         if line.startswith("SETTINGS:"):
             try:
                 return json.loads(line[len("SETTINGS:"):])
             except json.JSONDecodeError:
                 break
-    log.error("Settings dialog failed (no settings returned). "
-              f"stderr: {proc.stderr.strip()[:200]}")
-    return None
+    raise RuntimeError(f"Settings dialog returned no settings: {proc.stderr.strip()[-300:]}")
 
 
 def _apply_cli_overrides(args):
@@ -462,6 +483,7 @@ def _transcribe_to_srt(audio_path, srt_path, fps, strip_punct,
     try:
         transcriber = Transcriber()
     except Exception as e:
+        log.exception("Whisper model failed to load")
         msg = str(e).lower()
         if "huggingface" in msg or "connection" in msg or "no such file" in msg:
             _write_status("error", "Model download failed. Check internet "
@@ -539,6 +561,51 @@ def _ensure_terminal_status(ui_proc):
         pass
 
 
+def _subtitle_items(timeline):
+    """An unreadable track is never evidence that a timeline is empty."""
+    from resolve_api import _safe
+    tracks = _safe(timeline.GetTrackCount, "subtitle")
+    if type(tracks) is not int or tracks < 0:
+        return None
+    count = 0
+    for index in range(1, tracks + 1):
+        items = _safe(timeline.GetItemListInTrack, "subtitle", index)
+        if not isinstance(items, (list, tuple, dict)):
+            return None
+        count += len(items)
+    return tracks, count
+
+
+def _place_subtitles(project, timeline, media_pool, pool_items):
+    """Append only to the same, verifiably empty timeline. Resolve can return
+    None even on success, so verify placement by actually counting the items.
+    """
+    from resolve_api import _safe
+    original = _safe(timeline.GetUniqueId)
+    current = _safe(project.GetCurrentTimeline)
+    if not original or not current or _safe(current.GetUniqueId) != original:
+        log.info("Could not confirm the original timeline. Leaving the SRT in the Media Pool.")
+        return False
+    before = _subtitle_items(timeline)
+    if before is None or before[1]:
+        log.info("Existing subtitles or unreadable track. Leaving the SRT in the Media Pool.")
+        return False
+    if before[0] == 0:
+        _safe(timeline.AddTrack, "subtitle")
+    # AppendToTimeline targets the current timeline, even if the handle we
+    # read just above belongs to another. Check again after the track calls.
+    current = _safe(project.GetCurrentTimeline)
+    if not current or _safe(current.GetUniqueId) != original:
+        return False
+    _safe(media_pool.AppendToTimeline, list(pool_items))
+    after = _subtitle_items(timeline)
+    if after and after[1] > 0:
+        log.info(f"Captions placed on subtitle track ({after[1]} items).")
+        return True
+    log.info("Could not verify caption placement. Check the timeline before inserting the SRT.")
+    return False
+
+
 def run_resolve_mode(args):
     """Full pipeline: Resolve timeline -> audio -> transcribe -> SRT."""
     import shutil
@@ -573,6 +640,13 @@ def run_resolve_mode(args):
             _write_status("error", "No timeline selected. Open a timeline and set in/out points.")
             return 1
 
+        import platforminfo
+        output_dir = platforminfo.captions_dir(args.output_dir)
+        os.makedirs(output_dir, exist_ok=True)
+        # Verify a real write before borrowing Deliver for a long render.
+        with tempfile.TemporaryFile(dir=output_dir):
+            pass
+
         _write_status("rendering_audio", f"Timeline: {timeline.GetName()}")
         tmp_dir = tempfile.mkdtemp(prefix="resolve_whisper_")
         wav_path, timeline_offset_s = render_audio(
@@ -585,13 +659,6 @@ def run_resolve_mode(args):
             return 1
 
         strip_punct = getattr(args, "strip_punctuation", False)
-
-        output_dir = args.output_dir or cfg["output_dir"]
-        if not output_dir:
-            import platforminfo
-            output_dir = platforminfo.default_output_dir()
-        os.makedirs(output_dir, exist_ok=True)
-        _cleanup_old_srts(output_dir, int(cfg.get("keep_srt_days", 30) or 0))
 
         timeline_name = timeline.GetName()
         safe_name = "".join(c if c.isalnum() or c in " -_" else "_" for c in timeline_name)
@@ -626,82 +693,11 @@ def run_resolve_mode(args):
         # track via AppendToTimeline. Never via Finder drag -- Resolve
         # 21.0.2 can segfault in its drag handler (dragEnterEvent).
         #
-        # AppendToTimeline quirks (learned the hard way):
-        # - it returns None for Subtitle items EVEN ON SUCCESS, so the only
-        #   reliable signal is counting items on the subtitle track after
-        # - it fails (places nothing) when another collaborator holds the
-        #   timeline lock -- that's the fallback path below
-        # - it targets subtitle track 1, so we only auto-place when no
-        #   subtitle track holds any items. The guard is about not stacking
-        #   onto someone's hand-edited captions, so it counts ITEMS, not
-        #   tracks: Resolve leaves an empty 'Subtitle 1' behind as soon as
-        #   anyone has touched subtitles once, and keying off track count
-        #   sent those users to the Media Pool fallback for no reason.
-        imported_to_pool = False
-        auto_placed = False
         media_pool = _safe(project.GetMediaPool)
-        pool_items = None
-        if media_pool:
-            pool_items = _safe(media_pool.ImportMedia, [srt_path])
-            imported_to_pool = bool(pool_items)
-
-        # AppendToTimeline targets the project's CURRENT timeline, but our
-        # guard/AddTrack/verify all use the handle captured before the
-        # (minutes-long) transcription. If the user switched timelines in
-        # the meantime we would add a track to one timeline and append the
-        # captions to another, stacking onto someone else's subtitles.
-        same_timeline = True
-        if imported_to_pool:
-            current_tl = _safe(project.GetCurrentTimeline)
-            if current_tl is not None:
-                our_id = _safe(timeline.GetUniqueId)
-                cur_id = _safe(current_tl.GetUniqueId)
-                if our_id and cur_id and our_id != cur_id:
-                    # Try to put the user's original timeline back; if that
-                    # fails, fall through to the Media Pool message rather
-                    # than writing to the wrong timeline.
-                    same_timeline = bool(_safe(project.SetCurrentTimeline, timeline))
-                    if not same_timeline:
-                        log.info("Timeline changed during the run; leaving the "
-                                 "SRT in the Media Pool instead of guessing.")
-            if not same_timeline:
-                imported_to_pool = True  # keep the Media Pool fallback path
-
-        def _subtitle_item_count():
-            """Total items across every subtitle track.
-
-            Re-reads the track count each call because AddTrack changes it,
-            and counts all tracks rather than assuming track 1 so the
-            placement check holds however Resolve numbers them.
-            """
-            tracks = _safe(timeline.GetTrackCount, "subtitle", _default=0) or 0
-            total = 0
-            for idx in range(1, tracks + 1):
-                items = _safe(timeline.GetItemListInTrack, "subtitle", idx,
-                              _default=[]) or []
-                total += len(items)
-            return total
-
-        if imported_to_pool and same_timeline:
-            existing_sub_tracks = _safe(timeline.GetTrackCount, "subtitle", _default=0) or 0
-            existing_items = _subtitle_item_count()
-            if existing_items == 0:
-                # Reuse an existing empty track: AppendToTimeline targets
-                # subtitle track 1, so adding a second track here would
-                # place onto a track the user isn't looking at.
-                if existing_sub_tracks == 0:
-                    _safe(timeline.AddTrack, "subtitle")
-                _safe(media_pool.AppendToTimeline, list(pool_items or []))
-                placed = _subtitle_item_count()
-                auto_placed = placed > 0
-                if auto_placed:
-                    log.info(f"Captions placed on subtitle track ({placed} items).")
-                else:
-                    log.info("AppendToTimeline placed nothing (timeline locked by "
-                             "a collaborator?); falling back to the Media Pool.")
-            else:
-                log.info(f"Timeline already has {existing_items} subtitle item(s); "
-                         "not auto-placing to avoid mixing with existing captions.")
+        pool_items = _safe(media_pool.ImportMedia, [srt_path]) if media_pool else None
+        imported_to_pool = bool(pool_items)
+        auto_placed = imported_to_pool and _place_subtitles(project, timeline, media_pool, pool_items)
+        _cleanup_old_srts(output_dir, cfg.get("keep_srt_days", 0))
 
         log.info("")
         log.info(f"SRT saved to: {srt_path}")
@@ -765,8 +761,16 @@ def run_file_mode(args):
 
     if args.output:
         srt_path = os.path.abspath(args.output)
+        if os.path.exists(srt_path) and os.path.samefile(input_path, srt_path):
+            log.error("Choose an SRT output different from the source file.")
+            return 1
     else:
-        srt_path = os.path.splitext(input_path)[0] + ".srt"
+        base = os.path.splitext(input_path)[0]
+        srt_path = base + ".srt"
+        suffix = 2
+        while os.path.lexists(srt_path):
+            srt_path = f"{base} ({suffix}).srt"
+            suffix += 1
 
     # Spawn UI by default; disable with --no-ui.
     ui_proc = None if getattr(args, "no_ui", False) else _spawn_progress_ui()
@@ -813,18 +817,11 @@ def _open_folder(path: str):
         pass
 
 
-def _attach_windows_run_log():
-    """On Windows, own the run log from Python.
-
-    The Lua launcher discards shell output to NUL there (`start /b`
-    redirection to a real file is unreliable for a detached child), so we
-    write the run log ourselves. On Mac the launcher's stdout redirect owns
-    the log and this is a no-op, keeping the proven Mac path unchanged.
-    """
+def _attach_run_log():
+    """Only the job holding the run lock may open the log for writing."""
     import platforminfo
-    if not platforminfo.IS_WIN:
-        return
     try:
+        os.makedirs(platforminfo.log_dir(), exist_ok=True)
         path = os.path.join(platforminfo.log_dir(), "resolve_whisper.log")
         handler = logging.FileHandler(path, mode="w", encoding="utf-8")
         handler.setFormatter(
@@ -835,8 +832,7 @@ def _attach_windows_run_log():
         pass  # non-fatal; status JSON still drives the UI
 
 
-def main():
-    _attach_windows_run_log()
+def _stamp_build():
     # Stamp the build into every run log. Bug reports arrive as a log file
     # from someone else's machine; without this the first question is always
     # "which version are you on?" and the answer is usually a guess.
@@ -845,6 +841,9 @@ def main():
         log.info(f"resolve-whisper build {version.version_string()}")
     except Exception as e:
         log.debug(f"version stamp unavailable: {e}")
+
+
+def main():
     parser = argparse.ArgumentParser(
         description="Resolve Whisper - AI caption generation",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -924,7 +923,16 @@ Examples:
 
     if args.dialog:
         from config import cfg
-        settings = _run_settings_dialog()
+        try:
+            settings = _run_settings_dialog()
+        except RuntimeError as exc:
+            if _acquire_run_lock():
+                try:
+                    _attach_run_log()
+                    log.error("%s", exc)
+                finally:
+                    _release_run_lock()
+            return 1
         if settings is None:
             return 0
         args.language = str(settings.get("language", "auto"))
@@ -945,6 +953,8 @@ Examples:
         log.error("Another caption run is in progress. Wait for it or cancel it from its progress window.")
         return 1
     try:
+        _attach_run_log()
+        _stamp_build()
         if args.check:
             from check import run_check_mode
             return run_check_mode(args)

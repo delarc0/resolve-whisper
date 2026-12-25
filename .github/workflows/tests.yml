@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        python: ["3.10", "3.12", "3.14"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - uses: actions/checkout@v7
@@ -29,8 +29,8 @@ jobs:
 
       # The suite covers pure logic: SRT shaping, caption chunking, the
       # Deliver-state restore paths and the Lua preset contract. None of it
-      # needs Whisper, Resolve or a display, so the heavy backends
-      # (mlx-whisper on Mac, faster-whisper on Windows) stay out of CI.
+      # needs Whisper, Resolve or a display. The Windows job below
+      # also runs setup and exercises the real audio backend.
       # numpy and soundfile are the only imports the audio helpers make.
       - name: Install test dependencies
         run: python -m pip install --quiet numpy soundfile
@@ -40,6 +40,19 @@ jobs:
       # are exactly what exhausts handles on a long Windows session.
       - name: Run tests
         run: python -W error::ResourceWarning -m unittest discover -s tests -v
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install CPU backend, decode the sample and detect speech
+        shell: powershell
+        run: .\setup.ps1 -SkipModelDownload
+      - name: Test Windows updates, rendering and word handling
+        run: .\.venv\Scripts\python.exe -W error::ResourceWarning -m unittest tests.test_update tests.test_render_audio tests.test_transcription -v
 
   lint:
     runs-on: ubuntu-latest
@@ -60,4 +73,4 @@ jobs:
         run: python -m pip install --quiet flake8
 
       - name: Check for undefined names and dead imports
-        run: python -m flake8 --select=F *.py tests/*.py
+        run: python -m flake8 --select=F *.py tests/*.py benchmarks/*.py

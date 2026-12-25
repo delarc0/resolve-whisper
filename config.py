@@ -12,7 +12,7 @@ CONFIG_PATH = os.path.join(_APP_DIR, "caption_config.json")
 DEFAULT_CONFIG = {
     # Transcription
     "language": "sv",           # None = auto-detect, "sv" = Swedish, "en" = English
-    # Use KB-Whisper (KBLab Swedish fine-tune, ~47% lower WER on Swedish) when
+    # Use KB-Whisper (KBLab Swedish fine-tune) when
     # the language is explicitly "sv". Auto/other languages always use large-v3.
     "use_kb_whisper": True,
     # Optional Mac override. Prefer a local conversion, then the pinned MLX build.
@@ -35,8 +35,8 @@ DEFAULT_CONFIG = {
     # transform (and no styling API at all), so caps live in the text.
     "uppercase": True,
     # Output
-    "output_dir": None,         # None = same dir as source / project
-    "keep_srt_days": 30,        # auto-delete SRTs older than this in output dir; 0 disables
+    "output_dir": None,         # None = Desktop/Captions in Resolve mode
+    "keep_srt_days": 0,        # auto-delete SRTs older than this in output dir; 0 disables
 }
 
 

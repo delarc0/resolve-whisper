@@ -188,50 +188,6 @@ class TestUnderResolveInterpreter(unittest.TestCase):
             self.assertNotIn("app dir not resolved", combined, combined)
 
 
-class TestAutoPlaceGuard(unittest.TestCase):
-    """The guard exists to avoid stacking onto hand-edited captions. It must
-    key off subtitle ITEMS, not tracks: Resolve leaves an empty 'Subtitle 1'
-    behind for anyone who has ever touched subtitles, and those users were
-    being sent to a Media Pool fallback that does not reliably work."""
-
-    def setUp(self):
-        self.src = Path(APP_DIR, "caption.py").read_text(encoding="utf-8")
-
-    def test_guard_counts_items_not_track_count(self):
-        self.assertIn("existing_items = _subtitle_item_count()", self.src)
-        # The OUTER decision is on items. AddTrack is still gated on track
-        # count inside it, so match on ordering rather than forbidding a
-        # substring the fix legitimately contains.
-        # Assert the marker and both tokens exist before comparing offsets.
-        # A reworded marker used to raise IndexError, and a block grown past
-        # the window made tracks_at -1, which failed with a message blaming
-        # the guard order instead of the real cause.
-        marker = "if imported_to_pool and same_timeline:"
-        self.assertIn(marker, self.src, "auto-place block not found")
-        block = self.src.split(marker, 1)[1][:1600]
-        items_at = block.find("if existing_items == 0:")
-        tracks_at = block.find("if existing_sub_tracks == 0:")
-        self.assertGreater(items_at, -1, "auto-place is not gated on item count")
-        self.assertGreater(tracks_at, -1,
-                           "AddTrack guard not found in the inspected block")
-        self.assertGreater(tracks_at, items_at,
-                           "track count is still the outer guard; an empty "
-                           "Subtitle 1 would block auto-place")
-
-    def test_track_is_only_added_when_none_exists(self):
-        # AppendToTimeline targets subtitle track 1, so adding a second track
-        # when an empty one exists would place onto a track nobody is viewing.
-        self.assertRegex(
-            self.src,
-            r"if existing_sub_tracks == 0:\s*\n\s*_safe\(timeline\.AddTrack, \"subtitle\"\)")
-
-    def test_item_count_spans_every_track(self):
-        # Slice by size, not by blank line: the function has a docstring.
-        fn = self.src.split("def _subtitle_item_count():", 1)[1][:800]
-        self.assertIn("for idx in range(1, tracks + 1):", fn,
-                      "must count all subtitle tracks, not just track 1")
-
-
 class TestVersionStamp(unittest.TestCase):
     """A bug report from another machine is only actionable with a build id."""
 

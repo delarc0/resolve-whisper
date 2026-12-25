@@ -3,6 +3,7 @@ SRT subtitle file generation from word-level timestamps.
 Groups words into readable caption blocks with proper timing.
 """
 import logging
+import re
 from config import cfg
 
 log = logging.getLogger(__name__)
@@ -185,6 +186,12 @@ def _merge_bound_tokens(words: list) -> list:
     for w in words:
         text = (w.text or "").strip()
         if not text:
+            continue
+        if (out and w.start - out[-1].end < 0.5
+                and re.fullmatch(r"[+−-]?\d{1,3}(?: \d{3})*", out[-1].text)
+                and re.fullmatch(r"\d{3}(?:[.,]\d+)?[%‰]?[.,!?]?", text)):
+            out[-1].text += " " + text
+            out[-1].end = max(out[-1].end, w.end)
             continue
         if out and text[0] in _BIND_LEFT:
             prev = out[-1]
@@ -609,17 +616,17 @@ def strip_punct_text(text: str) -> str:
     _PROTECT = {",": _DEC_COMMA, ".": _DEC_POINT,
                 ":": _SEP_COLON, "/": _SEP_SLASH}
     text = re.sub(r"(?<=\d)[.,](?=\d)", lambda m: _PROTECT[m.group(0)], text)
-    text = re.sub(r"(?<=\w)[:/](?=\w)", lambda m: _PROTECT[m.group(0)], text,
+    text = re.sub(r"(?<=\w)[.:/](?=\w)", lambda m: _PROTECT[m.group(0)], text,
                   flags=re.UNICODE)
     # Replace (not delete) everything except word chars, whitespace,
     # apostrophes, hyphens, percent and the sentinels.
     text = re.sub(
-        rf"[^\w\s'’\-%{_DEC_COMMA}{_DEC_POINT}{_SEP_COLON}{_SEP_SLASH}]",
+        rf"[^\w\s'’\-−+%‰€$£¥&={_DEC_COMMA}{_DEC_POINT}{_SEP_COLON}{_SEP_SLASH}]",
         " ", text, flags=re.UNICODE)
     text = (text.replace(_DEC_COMMA, ",").replace(_DEC_POINT, ".")
                 .replace(_SEP_COLON, ":").replace(_SEP_SLASH, "/"))
     # Trim the keepers when they sit at word edges ("'hello-" -> "hello").
-    words = [w.strip("'’-") for w in text.split()]
+    words = [w if re.match(r"[-−]\d", w) else w.strip("'’-−") for w in text.split()]
     return " ".join(w for w in words if w)
 
 

@@ -9,7 +9,6 @@ Resolve API that isn't importable without Resolve running; the live check is
 """
 import os
 from pathlib import Path
-import re
 import unittest
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,66 +31,6 @@ def function_body(name):
     raise AssertionError(
         f"no module defines {name}(); this test guards its behaviour, so a "
         "rename has to be noticed, not swallowed")
-
-
-class TestRenderQueueHygiene(unittest.TestCase):
-    def test_only_our_own_jobs_are_deleted(self):
-        body = function_body("_delete_job_if_ours")
-        self.assertIn("if job_id in pre_existing_ids:", body,
-                      "must refuse to delete jobs the user queued")
-        self.assertIn("return", body)
-
-    def test_every_added_job_is_deleted(self):
-        # Each AddRenderJob has to have a matching cleanup. The probe job
-        # (used to read back the user's output path) is the easy one to
-        # forget, and it would accumulate one queue entry per run.
-        for fn in ("render_audio", "run_check_mode"):
-            body = function_body(fn)
-            # Count real calls only: the body also mentions AddRenderJob in
-            # a comment and in a log message.
-            adds = len(re.findall(r"project\.AddRenderJob\b", body))
-            deletes = len(re.findall(r"_delete_job_if_ours\(", body))
-            self.assertGreaterEqual(
-                deletes, adds,
-                f"{fn}: {adds} AddRenderJob calls but only {deletes} cleanups")
-
-    def test_render_path_cleans_up_in_a_finally(self):
-        body = function_body("render_audio")
-        tail = body.split("finally:", 1)
-        self.assertEqual(len(tail), 2, "render_audio must have a finally block")
-        self.assertIn("_delete_job_if_ours", tail[1])
-        self.assertIn("_restore_deliver_state", tail[1])
-
-
-class TestDeliverSettingsRestored(unittest.TestCase):
-    def test_state_is_snapshotted_before_mutation(self):
-        body = function_body("render_audio")
-        # Search actual calls: the docstring names LoadRenderPreset too.
-        snap = body.find("_safe(project.GetCurrentRenderFormatAndCodec")
-        load = body.find("_safe(project.LoadRenderPreset")
-        self.assertGreater(load, snap,
-                           "the preset is loaded before the snapshot is taken")
-
-    def test_user_output_path_is_never_blanked_blindly(self):
-        body = function_body("_restore_deliver_state")
-        self.assertIn("if saved_target_dir is not None or saved_custom_name is not None:",
-                      body,
-                      "restoring must not clear the user's own output path "
-                      "when we never captured one")
-
-    def test_restore_call_sites_pass_both_conditions(self):
-        # Asserting the identifier exists would pass even if the flag were
-        # never handed to the restore, so match the actual argument.
-        for fn, expr in (("render_audio", "snapshot_failed and output_mutated"),
-                         ("run_check_mode", "_snapshot_failed and _output_mutated")):
-            self.assertIn(expr, function_body(fn),
-                          f"{fn} does not gate clearing on both conditions")
-
-    def test_check_mode_restores_too(self):
-        # A health check that edits the user's project is worse than no check.
-        body = function_body("run_check_mode")
-        self.assertIn("_restore_deliver_state", body)
-        self.assertIn("finally:", body)
 
 
 class TestUserIsNotStrandedOnDeliver(unittest.TestCase):

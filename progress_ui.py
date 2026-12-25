@@ -26,11 +26,6 @@ except ImportError:
 import ui_theme as th
 
 
-# Status files are per-run (resolve_whisper_status.<pid>.json) and the path
-# is always passed as argv by caption.py. There is no meaningful default any
-# more: polling a fixed name would read a stale file no run will update.
-DEFAULT_STATUS_FILE = None
-
 # Map internal stage names to user-friendly titles.
 _STAGE_TITLES = {
     "starting": "Starting...",
@@ -51,6 +46,8 @@ def _win_process_alive(pid: int) -> bool:
     process has exited. Anything we cannot determine counts as alive, so an
     odd permission error never closes a window over a live run.
     """
+    if sys.platform != "win32":
+        return True
     import ctypes
     SYNCHRONIZE = 0x00100000
     WAIT_OBJECT_0 = 0x00000000
@@ -344,6 +341,18 @@ class ProgressUI:
         self.title_label.config(text="Cancelling...", fg=th.FG)
         self.detail_label.config(text="Stopping render and cleaning up.")
         self.cancel_button.set_enabled(False)
+
+        if sys.platform == "win32":
+            # On Windows os.kill(SIGTERM) bypasses all of Python's cleanup.
+            try:
+                with open(self.status_file + ".cancel", "w", encoding="utf-8"):
+                    pass
+                self.detail_label.config(text="Waiting for the current step to finish.")
+            except OSError:
+                self._cancelling = False
+                self.cancel_button.set_enabled(True)
+                self.detail_label.config(text="Could not request cancellation. Try again.")
+            return
 
         if pid:
             try:

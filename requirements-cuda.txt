@@ -1,0 +1,7 @@
+# Optional Windows x64 GPU build for CTranslate2 (CUDA 12). Newer torch
+# builds use CUDA 13. Only torch comes from PyTorch, all other wheels
+# still come from PyPI. Hashes from https://download.pytorch.org/whl/cu126/torch/
+torch @ https://download-r2.pytorch.org/whl/cu126/torch-2.14.1%2Bcu126-cp311-cp311-win_amd64.whl#sha256=4cff57ddd28c8bdf8bf2fc473f149c1b5f0063b1a6bd57593288e0bf18459adb ; python_version == "3.11"
+torch @ https://download-r2.pytorch.org/whl/cu126/torch-2.14.1%2Bcu126-cp312-cp312-win_amd64.whl#sha256=97e3bc87ea74367518b740d912a7f5259c25a3c8115bf5916abee1d53ff115a4 ; python_version == "3.12"
+torch @ https://download-r2.pytorch.org/whl/cu126/torch-2.14.1%2Bcu126-cp313-cp313-win_amd64.whl#sha256=92d0ae66f10ae9dfaaf85d684d6794a3d6ca4ed938dcfaa25e94c54cff3764eb ; python_version == "3.13"
+torch @ https://download-r2.pytorch.org/whl/cu126/torch-2.14.1%2Bcu126-cp314-cp314-win_amd64.whl#sha256=7297cd4c9cea15d93acb74cae927f5043705fb3570bad9e552adedc9ce2d6a77 ; python_version == "3.14"

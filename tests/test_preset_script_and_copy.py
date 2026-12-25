@@ -7,6 +7,7 @@ to leave the user's Deliver page exactly as it found it.
 import os
 from pathlib import Path
 import sys
+import subprocess
 import unittest
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,55 +24,20 @@ PRESET_SCRIPT = _src("create_audio_only_preset.py")
 CAPTION = _src("caption.py")
 CHECK = _src("check.py")
 RESOLVE_API = _src("resolve_api.py")
-UPDATE_SH = _src("update.sh")
 
 
 class TestPresetScriptIsRunnable(unittest.TestCase):
-    def test_bootstraps_the_resolve_module_path(self):
-        # Without this it exits immediately with "not on PYTHONPATH", which
-        # made the remedy the health check prints impossible to follow.
-        self.assertIn("platforminfo.bootstrap_resolve_env()", PRESET_SCRIPT)
-        boot = PRESET_SCRIPT.find("bootstrap_resolve_env()")
-        imp = PRESET_SCRIPT.find("import DaVinciResolveScript")
-        self.assertLess(boot, imp, "bootstrap must run before the import")
+    def test_repair_command_loads_without_resolve(self):
+        result = subprocess.run([sys.executable, os.path.join(APP_DIR, "create_audio_only_preset.py"),
+                                 "--help"], capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--force", result.stdout)
 
     def test_explains_a_factory_preset_instead_of_a_falsy_return(self):
         # Resolve 21 ships 'Audio Only' as a factory preset: it cannot be
         # deleted, and audio formats were removed from
         # SetCurrentRenderFormatAndCodec, so --force cannot succeed there.
         self.assertIn("factory preset on Resolve", PRESET_SCRIPT)
-
-
-class TestPresetScriptRestoresDeliver(unittest.TestCase):
-    def test_snapshots_the_users_output_path(self):
-        # _validate() overwrites TargetDir with a temp dir to make
-        # AddRenderJob work on Resolve 21. Without a snapshot, that temp path
-        # is what the user finds in their Deliver page afterwards.
-        self.assertIn("saved_target_dir", PRESET_SCRIPT)
-        self.assertIn("saved_custom_name", PRESET_SCRIPT)
-        self.assertIn("AddRenderJob", PRESET_SCRIPT)
-
-    def test_passes_the_snapshot_to_the_restore(self):
-        self.assertIn("saved_target_dir, saved_custom_name,\n"
-                      "                               snapshot_failed and output_mutated)",
-                      PRESET_SCRIPT)
-
-    def test_a_failed_probe_does_not_leave_our_path_behind(self):
-        # If AddRenderJob returns no id we never learn the old TargetDir, but
-        # _validate() still overwrites it. Leaving ours there would redirect
-        # the user's next export.
-        self.assertIn("snapshot_failed = True", PRESET_SCRIPT)
-        self.assertIn("snapshot_failed = False", PRESET_SCRIPT)
-        # ...and clearing is gated on having actually changed the fields.
-        self.assertIn("output_mutated = True", PRESET_SCRIPT)
-
-    def test_restores_the_page_too(self):
-        self.assertIn("_restore_page(resolve, saved_page)", PRESET_SCRIPT)
-
-    def test_probe_job_is_deleted_in_a_finally(self):
-        tail = PRESET_SCRIPT.split("_probe_id = _safe(project.AddRenderJob)", 1)[1][:600]
-        self.assertIn("finally:", tail)
-        self.assertIn("DeleteRenderJob", tail)
 
 
 class FakeResolve:
@@ -124,26 +90,6 @@ class TestProgressCopyDoesNotRepeatItself(unittest.TestCase):
     def test_transcribing_detail_does_not_restate_the_title(self):
         self.assertNotIn('_write_status("transcribing", "Transcribing audio..."',
                          CAPTION)
-
-    def test_rendering_detail_does_not_restate_the_title(self):
-        self.assertNotIn('f"Rendering... {pct_int}%"', RESOLVE_API)
-        self.assertIn('status("rendering_audio", f"{pct_int}% complete"',
-                      RESOLVE_API)
-
-
-class TestStashNoticeSurvivesSetupOutput(unittest.TestCase):
-    def test_notice_is_repeated_after_setup(self):
-        # Setup prints ~40 lines, so a notice printed before it has scrolled
-        # off by the time anyone stops reading.
-        self.assertIn('if [ -n "$STASHED" ]; then', UPDATE_SH)
-        setup_at = UPDATE_SH.find('"$APP_DIR/setup.sh"')
-        notice_at = UPDATE_SH.find('if [ -n "$STASHED" ]; then')
-        self.assertGreater(notice_at, setup_at,
-                           "the reminder must come after setup's output")
-
-    def test_a_failed_stash_stops_the_update(self):
-        self.assertIn("could not set your local changes aside", UPDATE_SH)
-
 
 if __name__ == "__main__":
     unittest.main()

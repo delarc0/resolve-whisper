@@ -7,21 +7,26 @@ echo "  AI-powered captions for DaVinci Resolve"
 echo "  ========================================"
 echo ""
 
-# --- Python ---
-if ! command -v python3 &>/dev/null; then
-    echo "  ERROR: Python 3 not found."
-    echo "  Install with: brew install python@3.12"
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+PY="$APP_DIR/.venv/bin/python3"
+python_cmd=""
+if [ "$(uname -m)" != arm64 ]; then
+    echo "  ERROR: Run setup on Apple Silicon from an arm64 Terminal."
     exit 1
 fi
-
-PY_VER=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
-PY_MAJ=$(echo "$PY_VER" | cut -d. -f1)
-PY_MIN=$(echo "$PY_VER" | cut -d. -f2)
-if [ "$PY_MAJ" -lt 3 ] || ([ "$PY_MAJ" -eq 3 ] && [ "$PY_MIN" -lt 10 ]); then
-    echo "  ERROR: Python 3.10+ required. Found: $PY_VER"
-    echo "  brew install python@3.12, then re-run with PATH=\"/opt/homebrew/opt/python@3.12/libexec/bin:\$PATH\""
+# Resolve opens Terminal without the PATH used during first install.
+# Prefer the working environment, then try the documented Homebrew version.
+for candidate in "$PY" python3.12 /opt/homebrew/bin/python3.12 python3 python3.14 python3.13 python3.11; do
+    if "$candidate" -c 'import sys; sys.exit(not (3, 11) <= sys.version_info < (3, 15))' 2>/dev/null; then
+        python_cmd="$candidate"
+        break
+    fi
+done
+if [ -z "$python_cmd" ]; then
+    echo "  ERROR: Python 3.11 to 3.14 required. Install with brew install python@3.12"
     exit 1
 fi
+PY_VER=$("$python_cmd" -c 'import sys; print("%d.%d" % sys.version_info[:2])')
 echo "  Python $PY_VER OK"
 
 # --- ffmpeg (mlx-whisper needs it for non-WAV decoding) ---
@@ -38,8 +43,8 @@ echo "  ffmpeg OK"
 # --- Tk bindings (needed for the floating progress window) ---
 # Homebrew Python doesn't bundle tk; without this the UI silently falls back
 # to log-only mode. Detect first to avoid an unnecessary brew install.
-if ! python3 -c "import tkinter" 2>/dev/null; then
-    PY_MM="$PY_MAJ.$PY_MIN"
+if ! "$python_cmd" -c "import tkinter" 2>/dev/null; then
+    PY_MM="$PY_VER"
     if command -v brew &>/dev/null; then
         echo "  WARN: tkinter missing. Installing python-tk@$PY_MM..."
         brew install "python-tk@$PY_MM" || \
@@ -48,34 +53,24 @@ if ! python3 -c "import tkinter" 2>/dev/null; then
         echo "  WARN: tkinter missing and brew unavailable; UI will be log-only."
     fi
 fi
-python3 -c "import tkinter" 2>/dev/null && echo "  tkinter OK" || echo "  tkinter NOT available (UI will fall back to log-only)"
+"$python_cmd" -c "import tkinter" 2>/dev/null && echo "  tkinter OK" || echo "  tkinter NOT available (UI will fall back to log-only)"
 
-APP_DIR="$(cd "$(dirname "$0")" && pwd)"
-
-echo "  [1/4] Creating virtual environment..."
-# A venv records absolute paths, so one created under a different path (the
-# folder was moved/renamed) is broken. Probe it and rebuild rather than
-# failing halfway through -- "re-run setup" is the documented repair, so it
-# has to actually repair.
-if [ -d "$APP_DIR/.venv" ] && ! "$APP_DIR/.venv/bin/python3" -c "import sys" >/dev/null 2>&1; then
-    echo "         Existing environment is stale (folder moved?); rebuilding..."
-    rm -rf "$APP_DIR/.venv"
-fi
-if [ ! -d "$APP_DIR/.venv" ]; then
-    python3 -m venv "$APP_DIR/.venv"
-else
-    echo "         Already exists, skipping."
+echo "  [1/4] Checking virtual environment..."
+if [ "$python_cmd" != "$PY" ]; then
+    if [ -e "$APP_DIR/.venv" ]; then
+        # A stale venv may contain other tools. Preserve it for recovery.
+        backup="$APP_DIR/.venv.previous.$(date +%Y%m%d%H%M%S)"
+        mv "$APP_DIR/.venv" "$backup"
+        echo "         Previous environment saved at $backup"
+    fi
+    "$python_cmd" -m venv "$APP_DIR/.venv"
 fi
 
-echo "  [2/4] Installing dependencies..."
-"$APP_DIR/.venv/bin/python3" -m pip install --quiet --upgrade pip
-# Single source of truth for deps is requirements-mac.txt
-"$APP_DIR/.venv/bin/python3" -m pip install --quiet -r "$APP_DIR/requirements-mac.txt"
-
-"$APP_DIR/.venv/bin/python3" -c "import mlx_whisper, silero_vad" || {
-    echo "  ERROR: Dependencies failed to install."
-    exit 1
-}
+echo "  [2/4] Updating dependencies and testing speech detection..."
+"$PY" -m pip install --quiet --upgrade pip
+"$PY" -m pip install --quiet --upgrade --upgrade-strategy eager -r "$APP_DIR/requirements-mac.txt"
+"$PY" -m pip check
+(cd "$APP_DIR" && "$PY" -c 'from check import check_backend; check_backend()')
 
 # --- Resolve Scripts folder ---
 # Mac Resolve 20 has a known bug where scripts in Utility/ don't appear in
@@ -95,10 +90,6 @@ mkdir -p "$RESOLVE_SCRIPTS"
 #   macOS. Hidden on Resolve 20 (Utility menu bug) but Resolve 21 shows it
 #   again, so it must go or users click the wrong entry.
 rm -f "$RESOLVE_SCRIPTS/_launcher.lua"
-# Hand-edited preset backups (*.orig) from someone debugging a broken install:
-# harmless as files, but a stray "LAB37 X.orig.lua" would show up as a second,
-# stale menu entry next to the real one.
-rm -f "$RESOLVE_SCRIPTS/LAB37 "*.orig "$RESOLVE_SCRIPTS/LAB37 "*.orig.lua 2>/dev/null || true
 rm -f "$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/LAB37 Resolve Whisper.py"
 # Preset menu entries: one per common workflow
 cp "$APP_DIR/presets/LAB37 Reels.lua"   "$RESOLVE_SCRIPTS/"
@@ -144,8 +135,8 @@ echo "    5. If auto-place was skipped, the SRT is in the Media Pool:"
 echo "       right-click it > Insert Selected Subtitles to Timeline"
 echo "       (never drag an .srt from Finder into Resolve -- it crashes Resolve 21)"
 echo ""
-echo "  Captions are saved to: ~/Desktop/Captions/ (auto-cleaned after 30 days)"
-echo "  Live progress log:      /tmp/resolve_whisper.log"
+echo "  Captions are saved to: ~/Desktop/Captions/"
+echo "  Live progress log:      ~/Library/Logs/resolve_whisper.log"
 echo "  To update later:        ./update.sh"
 echo ""
 echo "  LAB37 TOOLS // lab37.io"

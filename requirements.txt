@@ -1,16 +1,8 @@
-# Resolve Whisper - Windows / non-Mac dependencies
-#
-# Windows install is handled by setup.ps1. On a machine with an NVIDIA GPU it
-# also installs the CUDA build of PyTorch (which provides the cuda probe and
-# bundles the cuBLAS/cuDNN DLLs CTranslate2 needs for GPU); CPU-only machines
-# skip torch entirely. The Windows backend is faster-whisper, which ships its
-# own VAD, so the Mac-only silero-vad + mlx packages are not needed here.
-#
-# Manual GPU install:
-#   pip install torch --index-url https://download.pytorch.org/whl/cu121
-#   pip install -r requirements.txt
-
-faster-whisper>=1.2.1
-# faster-whisper calls av.open(metadata_errors=...), removed in PyAV 19.
-av>=11,<19
-numpy
+# Windows CPU, Python 3.11-3.14. setup.ps1 also installs requirements-cuda.txt
+# when nvidia-smi reports a GPU.
+faster-whisper==1.2.1
+ctranslate2>=4.9.5,<5
+# faster-whisper 1.2.1 calls av.open(metadata_errors=...), removed in PyAV 19.
+av>=18.1.1,<19
+numpy>=2.4.6,<3
+filelock>=4.7.0

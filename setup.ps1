@@ -8,6 +8,8 @@
 # Windows uses the faster-whisper backend (CUDA if an NVIDIA GPU is present,
 # otherwise CPU). The Mac mlx path is not used here.
 
+param([switch]$SkipModelDownload)
+
 $ErrorActionPreference = "Stop"
 # Under PowerShell 7+ a non-zero native exit becomes a terminating error when
 # ErrorActionPreference is Stop. Our tolerant exit-code checks (the import
@@ -23,28 +25,19 @@ Write-Host ""
 
 $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-# --- Python ---
+# Reuse a supported environment even if the global Python has changed.
+$venv = Join-Path $AppDir ".venv"
+$venvPy = Join-Path $venv "Scripts\python.exe"
 $python = $null
-foreach ($cand in @("python", "python3", "py")) {
-    $cmd = Get-Command $cand -ErrorAction SilentlyContinue
-    if ($cmd) { $python = $cmd.Source; break }
+foreach ($cand in @($venvPy, "python", "py", "python3")) {
+    $cmd = Get-Command $cand -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd) { continue }
+    $pyVer = & $cmd.Source -c "import sys; print(sys.version.split()[0]); sys.exit(not (3, 11) <= sys.version_info < (3, 15) or sys.maxsize < 2**32)"
+    if ($LASTEXITCODE -eq 0 -and $pyVer) { $python = $cmd.Source; break }
 }
 if (-not $python) {
-    Write-Host "  ERROR: Python 3 not found. Install Python 3.10+ from python.org"
-    Write-Host "  (check 'Add python.exe to PATH' during install), then re-run."
-    exit 1
-}
-$pyVer = & $python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
-if (-not $pyVer) {
-    # The Microsoft Store "app execution alias" stub matches Get-Command but
-    # produces no output. Fail with the friendly message, not a raw exception.
-    Write-Host "  ERROR: Python 3 not found (the Microsoft Store stub does not count)."
-    Write-Host "  Install Python 3.10+ from python.org and tick 'Add python.exe to PATH'."
-    exit 1
-}
-$maj, $min = $pyVer.Split(".")
-if ([int]$maj -lt 3 -or ([int]$maj -eq 3 -and [int]$min -lt 10)) {
-    Write-Host "  ERROR: Python 3.10+ required. Found: $pyVer"
+    Write-Host "  ERROR: Python 3.11 to 3.14 (64-bit) required."
+    Write-Host "  Install Python 3.12 from python.org and tick 'Add python.exe to PATH'."
     exit 1
 }
 Write-Host "  Python $pyVer OK"
@@ -73,7 +66,8 @@ if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
 # -> CPU-only install (works everywhere, slower on long timelines).
 $hasNvidia = $false
 if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
-    try { & nvidia-smi | Out-Null; $hasNvidia = $true } catch { $hasNvidia = $false }
+    $gpus = & nvidia-smi --query-gpu=name --format=csv,noheader
+    $hasNvidia = ($LASTEXITCODE -eq 0 -and [bool]$gpus)
 }
 if ($hasNvidia) {
     Write-Host "  NVIDIA GPU detected -> GPU (CUDA) mode"
@@ -81,38 +75,31 @@ if ($hasNvidia) {
     Write-Host "  No NVIDIA GPU detected -> CPU mode (slower on long timelines)"
 }
 
-Write-Host "  [1/4] Creating virtual environment..."
-$venv = Join-Path $AppDir ".venv"
-if (-not (Test-Path $venv)) {
+Write-Host "  [1/4] Checking virtual environment..."
+if ($python -ne $venvPy) {
+    if (Test-Path -LiteralPath $venv) {
+        $backup = "$venv.previous.$(Get-Date -Format yyyyMMddHHmmss)"
+        Move-Item -LiteralPath $venv -Destination $backup
+        Write-Host "         Previous environment saved at $backup"
+    }
     & $python -m venv $venv
-} else {
-    Write-Host "         Already exists, skipping."
+    if ($LASTEXITCODE -ne 0) { throw "Could not create the virtual environment." }
 }
-$venvPy = Join-Path $venv "Scripts\python.exe"
 
-Write-Host "  [2/4] Installing dependencies..."
+Write-Host "  [2/4] Updating dependencies and testing speech detection..."
 & $venvPy -m pip install --quiet --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw "Could not upgrade pip." }
+& $venvPy -m pip install --quiet --upgrade --upgrade-strategy eager -r (Join-Path $AppDir "requirements.txt")
+if ($LASTEXITCODE -ne 0) { throw "Could not install requirements.txt." }
 if ($hasNvidia) {
-    # CUDA build of PyTorch: provides torch.cuda.is_available() (the device
-    # probe in config.py) and bundles the cuBLAS/cuDNN DLLs CTranslate2 needs.
-    # cu121 ships cuDNN 9, which matches faster-whisper's CTranslate2 4.x.
-    Write-Host "         Installing CUDA PyTorch (provides cuDNN/cuBLAS for GPU)..."
-    & $venvPy -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cu121
+    Write-Host "         Installing CUDA PyTorch for CTranslate2..."
+    & $venvPy -m pip install --quiet --upgrade --upgrade-strategy eager -r (Join-Path $AppDir "requirements-cuda.txt")
+    if ($LASTEXITCODE -ne 0) { Write-Warning "GPU install failed. CPU transcription is still available." }
 }
-& $venvPy -m pip install --quiet -r (Join-Path $AppDir "requirements.txt")
-
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "  ERROR: Could not install requirements.txt."
-    exit 1
-}
-# Import alone passed with incompatible versions of PyAV. Decode the
-# bundled recording before touching Resolve or downloading any models.
-$sample = Join-Path $AppDir "examples\swedish.flac"
-& $venvPy -c "import sys; from faster_whisper.audio import decode_audio; assert len(decode_audio(sys.argv[1])) == 103680" $sample
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "  ERROR: faster-whisper could not decode the sample recording."
-    exit 1
-}
+& $venvPy -m pip check
+if ($LASTEXITCODE -ne 0) { throw "The installed dependencies conflict." }
+& $venvPy -c "import sys; sys.path.insert(0, sys.argv[1]); from check import check_backend; check_backend()" $AppDir
+if ($LASTEXITCODE -ne 0) { throw "Could not decode the sample and detect speech." }
 
 # --- Resolve Scripts folder ---
 # Windows Resolve reads Edit-page menu scripts from %APPDATA%\...\Fusion\Scripts\Edit.
@@ -131,22 +118,21 @@ foreach ($stale in @(
 )) {
     Remove-Item -Force -ErrorAction SilentlyContinue $stale
 }
-# Hand-edited preset backups (*.orig) from someone debugging a broken install:
-# a stray "LAB37 X.orig.lua" would show up as a second, stale menu entry.
-Get-ChildItem -Path $ResolveScripts -Filter "LAB37 *.orig*" -ErrorAction SilentlyContinue |
-    Remove-Item -Force -ErrorAction SilentlyContinue
 foreach ($p in @("LAB37 Reels.lua", "LAB37 Podcast.lua", "LAB37 Auto.lua", "LAB37 Custom.lua", "LAB37 Check.lua", "LAB37 Update.lua")) {
     Copy-Item -Force (Join-Path $AppDir "presets\$p") $ResolveScripts
 }
 # Pointer file: presets read this to find the install dir (and the shared
 # preset_launch.lua that lives there).
-Set-Content -Path (Join-Path $ResolveScripts "resolve_whisper_path.txt") -Value $AppDir -NoNewline
+[IO.File]::WriteAllText((Join-Path $ResolveScripts "resolve_whisper_path.txt"), $AppDir)
 
 # Pre-create the captions output dir referenced in the finish message.
 $captionsDir = Join-Path ([Environment]::GetFolderPath("Desktop")) "Captions"
 New-Item -ItemType Directory -Force -Path $captionsDir | Out-Null
 
-Write-Host "  [4/4] Preparing models (~3 GB each, up to 6 GB)..."
+if ($SkipModelDownload) {
+    Write-Host "  [4/4] Models will download on first use."
+} else {
+    Write-Host "  [4/4] Preparing models (~3 GB each, up to 6 GB)..."
 # Pre-fetch the model the shipped presets actually use. The Swedish presets
 # route to KB-Whisper, so fetching only large-v3 left a second ~3 GB download
 # to happen mid-run, after the timeline audio had already been rendered.
@@ -164,6 +150,8 @@ for n in sorted(names):
 "@
 & $venvPy -c $dl $AppDir
 if ($LASTEXITCODE -eq 0) { Write-Host "         Model ready." } else { Write-Host "         Model will download on first use instead." }
+
+}
 
 $build = (& $venvPy (Join-Path $AppDir "version.py") 2>$null)
 if (-not $build) { $build = "unknown" }
@@ -193,3 +181,4 @@ Write-Host "  Live progress log:      $env:TEMP\resolve_whisper.log"
 Write-Host ""
 Write-Host "  LAB37 TOOLS // lab37.io"
 Write-Host ""
+exit 0

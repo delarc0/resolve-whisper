@@ -15,7 +15,7 @@ can check the same version.
 .\.venv\Scripts\python.exe caption.py --check   # Windows
 ```
 
-The run log is `/tmp/resolve_whisper.log` (Mac) or
+The run log is `~/Library/Logs/resolve_whisper.log` (Mac) or
 `%TEMP%\resolve_whisper.log` (Windows). Its first line carries the same
 build id.
 
@@ -29,19 +29,26 @@ version difference.
 ./.venv/bin/python -W error::ResourceWarning -m unittest discover -s tests
 ```
 
-No Resolve, no Whisper model and no display required: the suite covers the
-pure logic (SRT shaping, caption chunking, config validation, the
-Deliver-state restore paths, the Lua preset contract). A few tests also
+These tests run without Resolve, a model download or a display. They cover
+caption formatting, config validation, a simulated render queue, subtitle
+placement and update failures. A few tests also
 drive Resolve's own `fuscript` when it is installed, and skip when it isn't.
 
 `-W error::ResourceWarning` is not optional in CI. A leaked file handle or
 subprocess pipe is invisible in a passing run and is what exhausts handles
 during a long session.
 
-Lint, same rules as CI:
+After setup, run the same audio check as the installer. It decodes the
+sample FLAC and detects speech using the platform backend.
+
+```sh
+python -c "from check import check_backend; check_backend()"
+```
+
+To run the same lint checks as CI, use the following command.
 
 ```
-python -m flake8 --select=F *.py tests/*.py
+python -m flake8 --select=F *.py tests/*.py benchmarks/*.py
 ```
 
 F rules only, on purpose. There is no formatter, and please don't add one:

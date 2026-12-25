@@ -48,7 +48,7 @@ return function(TOOL, ARGS, app_dir)
     else
         PY = app_dir .. "/.venv/bin/python3"
         CAPTION = app_dir .. "/caption.py"
-        LOGFILE = "/tmp/resolve_whisper.log"
+        LOGFILE = "/dev/null"  -- Python opens the log after acquiring the run lock.
     end
 
     say("Starting...")

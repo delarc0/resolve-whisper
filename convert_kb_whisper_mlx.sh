@@ -12,13 +12,12 @@ exec > >(tee -a "$LOG") 2>&1
 
 echo "=== KB-Whisper -> MLX conversion started $(date) ==="
 
-if [ -f "$OUT/weights.safetensors" ] || [ -f "$OUT/weights.npz" ]; then
+if [ -f "$OUT/config.json" ] && { [ -f "$OUT/weights.safetensors" ] || [ -f "$OUT/weights.npz" ]; }; then
     echo "Already converted at $OUT"
     exit 0
 fi
 
-# 1. Scratch venv with the conversion deps (torch is needed to read the HF
-#    checkpoint; it is NOT a runtime dependency of the tool).
+# 1. Use a separate environment for the conversion dependencies.
 if [ ! -d "$WORK/venv" ]; then
     echo "--- creating venv ---"
     python3 -m venv "$WORK/venv"
@@ -26,19 +25,22 @@ fi
 PY="$WORK/venv/bin/python"
 "$PY" -m pip install --quiet --upgrade pip
 echo "--- installing deps (mlx, torch, transformers) ---"
-"$PY" -m pip install --quiet mlx numpy tqdm huggingface_hub transformers torch \
+"$PY" -m pip install --quiet --upgrade --upgrade-strategy eager mlx numpy tqdm huggingface_hub transformers torch \
     tiktoken scipy more-itertools numba
 
 # 2. mlx-examples carries the whisper converter (not shipped in the pip pkg).
-if [ ! -d "$WORK/mlx-examples" ]; then
-    echo "--- cloning mlx-examples ---"
-    git clone --depth 1 https://github.com/ml-explore/mlx-examples "$WORK/mlx-examples"
+revision=796f5b53cab69a3d48a44233ce21aae889e94a08
+converter="$WORK/mlx-examples-$revision"
+if [ ! -f "$converter/whisper/convert.py" ]; then
+    git init -q "$converter"
+    git -C "$converter" fetch --quiet --depth 1 https://github.com/ml-explore/mlx-examples "$revision"
+    git -C "$converter" checkout --quiet --detach "$revision"
 fi
 
 # 3. Convert. float16 matches the stock mlx-community large-v3 build.
 echo "--- converting (this is the long part) ---"
 mkdir -p "$(dirname "$OUT")"
-cd "$WORK/mlx-examples/whisper"
+cd "$converter/whisper"
 "$PY" convert.py \
     --torch-name-or-path KBLab/kb-whisper-large \
     --mlx-path "$OUT" \

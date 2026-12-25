@@ -15,9 +15,11 @@ from resolve_api import (
     _AUDIO_PRESET_NAME,
     _audio_codec_warning,
     _delete_job_if_ours,
+    _job_settings,
     _resolve_major,
     _restore_deliver_state,
     _restore_page,
+    _snapshot_output,
     _safe,
     _set_wav_format_compat,
     _validate_audio_only_settings,
@@ -25,6 +27,24 @@ from resolve_api import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def check_backend():
+    """Exercise the runtime decoder and speech detector without downloading weights."""
+    sample = os.path.join(os.path.dirname(__file__), "examples", "swedish.flac")
+    if platforminfo.IS_MAC:
+        from mlx_whisper.transcribe import ModelHolder  # noqa: F401
+        from silero_vad import get_speech_timestamps, load_silero_vad
+        from transcribe import Transcriber
+        audio = Transcriber._load_mono_16k(sample)
+        speech = get_speech_timestamps(audio, load_silero_vad(onnx=True))
+    else:
+        from faster_whisper.audio import decode_audio
+        from faster_whisper.vad import get_speech_timestamps
+        audio = decode_audio(sample)
+        speech = get_speech_timestamps(audio)
+    if len(audio) != 103680 or not speech:
+        raise RuntimeError("Expected 6.48 seconds of audio with speech in examples/swedish.flac")
 
 
 def run_check_mode(args):
@@ -78,24 +98,17 @@ def run_check_mode(args):
     # 1. Python version
     pyver = sys.version_info
     _row(
-        "Python 3.10+",
-        pyver >= (3, 10),
+        "Python 3.11 to 3.14",
+        (3, 11) <= pyver < (3, 15),
         f"running {pyver.major}.{pyver.minor}.{pyver.micro}",
     )
 
-    # 2. mlx_whisper importable (Mac) / faster_whisper (other)
-    if sys.platform == "darwin":
-        try:
-            import mlx_whisper  # noqa: F401
-            _row("mlx_whisper importable", True)
-        except Exception as e:
-            _row("mlx_whisper importable", False, str(e))
-    else:
-        try:
-            from faster_whisper import WhisperModel  # noqa: F401
-            _row("faster_whisper importable", True)
-        except Exception as e:
-            _row("faster_whisper importable", False, str(e))
+    # 2. A successful import alone missed a breaking PyAV change.
+    try:
+        check_backend()
+        _row("Decode audio and detect speech", True)
+    except Exception as e:
+        _row("Decode audio and detect speech", False, f"{e}. Run setup again.")
 
     # 3. ffmpeg. Resolve launches us with a bare PATH, so look where the
     # installers actually put it rather than only on PATH -- plain `which`
@@ -110,24 +123,10 @@ def run_check_mode(args):
         # broken when it was working.
         log.info("  [WARN] ffmpeg not found - optional on Windows")
         warnings.append(
-            "ffmpeg not found. Optional on Windows, but it is the fallback "
-            "decoder when Resolve renders a format the built-in one cannot "
-            "open. Install: winget install Gyan.FFmpeg")
+            "ffmpeg is optional on Windows. ffprobe helps verify the duration "
+            "of a marked range. Install with winget install Gyan.FFmpeg")
     else:
         _row("ffmpeg available", False, "install: brew install ffmpeg")
-
-    # 3a. silero-vad importable + ONNX model loads (Mac path needs this for
-    # accurate word timing; Windows uses faster-whisper's built-in VAD).
-    if sys.platform == "darwin":
-        try:
-            from silero_vad import load_silero_vad
-            m = load_silero_vad(onnx=True)
-            _row("silero-vad (ONNX) loadable", bool(m))
-        except Exception as e:
-            _row(
-                "silero-vad (ONNX) loadable", False,
-                f"{e} -- pip install silero-vad onnxruntime",
-            )
 
     # 4. Resolve scripting module
     try:
@@ -142,7 +141,7 @@ def run_check_mode(args):
     saved_page = None
     if "DaVinciResolveScript importable" not in failures:
         resolve = get_resolve()
-        _row("Connect to Resolve", bool(resolve), "is Resolve running?")
+        _row("Connect to Resolve", bool(resolve), "" if resolve else "Is Resolve running?")
         # The preset probe below queues render jobs, which switches Resolve
         # to the Deliver page. A health check must not relocate the user.
         if resolve:
@@ -159,7 +158,7 @@ def run_check_mode(args):
             _row("Timeline open", bool(timeline))
 
     # 6. Output dir writable
-    output_dir = args.output_dir or platforminfo.default_output_dir()
+    output_dir = platforminfo.captions_dir(args.output_dir)
     try:
         os.makedirs(output_dir, exist_ok=True)
         ok = os.access(output_dir, os.W_OK)
@@ -170,52 +169,32 @@ def run_check_mode(args):
     # 7. Audio Only preset present + valid (only meaningful with project).
     # Snapshot the Deliver page first: probing/creating loads the Audio Only
     # preset, and the user shouldn't find their export page stuck on it.
-    if project:
+    if project and _safe(project.IsRenderingInProgress):
+        _row("Render queue idle", False, "Wait for the render to finish and run Check again.")
+    elif project:
         saved_fmt = _safe(project.GetCurrentRenderFormatAndCodec, _default={}) or {}
         saved_mode = _safe(project.GetCurrentRenderMode)
-        # Snapshot the user's output path/filename before the probe below
-        # overwrites TargetDir -- a health check must not edit their project.
-        saved_target_dir = None
-        saved_custom_name = None
-        _probe_existing = _safe(project.GetRenderJobList, _default=[]) or []
-        _probe_ids = {j.get("JobId") for j in _probe_existing
-                      if isinstance(j, dict) and j.get("JobId")}
-        _snapshot_failed = True
-        _output_mutated = False
-        _probe_id = _safe(project.AddRenderJob)
-        if _probe_id:
-            try:
-                for j in (_safe(project.GetRenderJobList, _default=[]) or []):
-                    if isinstance(j, dict) and j.get("JobId") == _probe_id:
-                        saved_target_dir = j.get("TargetDir")
-                        saved_custom_name = j.get("CustomName")
-                        _snapshot_failed = False
-                        break
-            finally:
-                # Delete the probe even if the readback raises, or it leaks
-                # into the user's render queue.
-                _delete_job_if_ours(project, _probe_id, _probe_ids)
+        saved_job, pre_existing_ids = _snapshot_output(project)
+        output_mutated = False
         try:
             presets = project.GetRenderPresetList() or []
             if _AUDIO_PRESET_NAME in presets:
                 _row("'Audio Only' preset exists", True)
                 # Validate its settings by adding a test job, inspecting, deleting
-                existing_jobs = project.GetRenderJobList() or []
-                pre_existing_ids = {j.get("JobId") for j in existing_jobs if isinstance(j, dict) and j.get("JobId")}
-                project.LoadRenderPreset(_AUDIO_PRESET_NAME)
+                if not _safe(project.LoadRenderPreset, _AUDIO_PRESET_NAME):
+                    _row("Load 'Audio Only' preset", False, "Resolve refused to load it.")
+                    return 1
                 # Resolve 21: AddRenderJob returns no id unless a target dir
                 # is set. Use the temp dir; we delete the probe job anyway.
-                _output_mutated = True
-                _safe(project.SetRenderSettings, {"TargetDir": tempfile.gettempdir()})
+                output_mutated = True
+                if not _safe(project.SetRenderSettings, {"TargetDir": tempfile.gettempdir()}):
+                    _row("Set temporary render folder", False, "Resolve rejected the folder.")
+                    return 1
                 test_job_id = None
                 try:
                     test_job_id = project.AddRenderJob()
                     if test_job_id:
-                        job_settings = {}
-                        for j in (project.GetRenderJobList() or []):
-                            if isinstance(j, dict) and j.get("JobId") == test_job_id:
-                                job_settings = j
-                                break
+                        job_settings = _job_settings(project, test_job_id)
                         problems = _validate_audio_only_settings(job_settings)
                         if problems:
                             _row("'Audio Only' preset settings", False, "; ".join(problems))
@@ -263,17 +242,20 @@ def run_check_mode(args):
                         }
                         if pair[1]:
                             settings["AudioCodec"] = pair[1]
-                        project.SetRenderSettings(settings)
-                        if project.SaveAsNewRenderPreset(_AUDIO_PRESET_NAME):
+                        if not project.SetRenderSettings(settings):
+                            _row("Create 'Audio Only' preset", False, "Resolve rejected the audio settings")
+                        elif project.SaveAsNewRenderPreset(_AUDIO_PRESET_NAME):
                             _row("Create 'Audio Only' preset", True, f"format/codec: {pair[0]}/{pair[1] or '(default)'}")
                         else:
                             _row("Create 'Audio Only' preset", False, "SaveAsNewRenderPreset failed")
                 except Exception as e:
                     _row("Create 'Audio Only' preset", False, str(e))
         finally:
-            _restore_deliver_state(project, saved_fmt, saved_mode,
-                                   saved_target_dir, saved_custom_name,
-                                   _snapshot_failed and _output_mutated)
+            _restore_deliver_state(
+                project, saved_fmt, saved_mode, saved_job.get("TargetDir"),
+                saved_job.get("CustomName"), output_mutated and saved_job.get("TargetDir") is None,
+                saved_job=saved_job,
+            )
             _restore_page(resolve, saved_page)
 
     log.info("")

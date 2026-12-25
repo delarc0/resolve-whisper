@@ -191,7 +191,7 @@ other languages use a separate download, about 3 GB, on first use.
 
 ```
 # Mac
-cat /tmp/resolve_whisper_check.log
+cat ~/Library/Logs/resolve_whisper_check.log
 # Windows (PowerShell)
 Get-Content "$env:TEMP\resolve_whisper_check.log"
 ```
@@ -208,8 +208,7 @@ Every row must say **PASS**. Common failures:
   set to Local, or the free (non-Studio) version → check Preferences again;
   if scripting is Local and it still fails, it's probably the free version:
   the scripting API is Studio only, so they need a Studio license.
-- `mlx_whisper importable - FAIL` (Mac) / `faster_whisper importable - FAIL`
-  (Windows) → re-run setup (`./setup.sh` on Mac, `.\setup.ps1` on Windows)
+- `[FAIL] Decode audio and detect speech` → re-run setup (`./setup.sh` on Mac, `.\setup.ps1` on Windows)
   and read its output.
 - If `./setup.sh` reports `permission denied`, run `bash setup.sh` instead.
 - No log file at all → the menu entry didn't run. Open **Workspace >
@@ -271,7 +270,7 @@ nvidia-smi                                        # works -> GPU (CUDA) mode; mi
 - **Resolve missing** → the user installs DaVinci Resolve **Studio** first
   (free version has no scripting API). The Phase 4 health check will expose
   free-vs-Studio.
-- **Python missing / older than 3.10** → install Python 3.10+ from python.org
+- **Python missing or outside 3.11 to 3.14** → install 64-bit Python 3.12 from python.org
   and tell the user to tick **"Add python.exe to PATH"** in the installer.
   You can't do the GUI install for them; guide them, then continue.
 - **`nvidia-smi` works** → GPU mode; setup installs the CUDA PyTorch build.
@@ -329,7 +328,7 @@ There's no separate step 3; once setup.ps1 finishes cleanly, go to **Phase 4**
 ## Notes
 
 - Logs (read them yourself before asking the user anything):
-  - Mac: `/tmp/resolve_whisper.log` (runs), `/tmp/resolve_whisper_check.log`
+  - Mac: `~/Library/Logs/resolve_whisper.log` (runs), `~/Library/Logs/resolve_whisper_check.log`
     (health check)
   - Windows: `%TEMP%\resolve_whisper.log` and `%TEMP%\resolve_whisper_check.log`
 - Config knobs: `caption_config.json` in the install folder (created on

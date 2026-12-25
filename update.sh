@@ -16,7 +16,7 @@ echo "  LAB37 TOOLS: Resolve Whisper - update"
 echo "  ========================================"
 echo ""
 
-if [ ! -d "$APP_DIR/.git" ]; then
+if [ ! -e "$APP_DIR/.git" ]; then
     echo "  This install is not a git checkout (downloaded as a ZIP?), so it"
     echo "  can't update itself. Re-install with:"
     echo ""
@@ -57,11 +57,32 @@ fi
 BEFORE="$(git log -1 --format='%h (%cs)' 2>/dev/null || echo unknown)"
 echo "  Current build: $BEFORE"
 
+echo "  Fetching..."
+git fetch --quiet origin || {
+    echo "  ERROR: Download failed. Local edits are untouched."
+    exit 1
+}
+
+# A checkout that tracks nothing fails the merge below with a message about
+# divergence, which sends the reader looking for the wrong problem.
+if ! git rev-parse --abbrev-ref --symbolic-full-name "@{upstream}" >/dev/null 2>&1; then
+    echo ""
+    echo "  ERROR: this copy isn't tracking a branch on GitHub, so there's"
+    echo "  nothing to update from. Send this to Erik:"
+    echo ""
+    git status --short --branch | head -5
+    exit 1
+fi
+
 # Local edits are stashed, never discarded. Someone hand-patching a preset to
 # work around a bug is exactly the person who runs this, and silently
 # throwing their fix away would be a poor trade for an unattended update.
 STASHED=""
-if [ -n "$(git status --porcelain)" ]; then
+trap 'if [ -n "$STASHED" ]; then
+    echo "  Your edits are saved in git stash. Restore with git stash pop."
+fi' EXIT
+changes="$(git status --porcelain)"
+if [ -n "$changes" ]; then
     STAMP="$(date '+%Y-%m-%d %H:%M')"
     echo "  Local changes found; setting them aside as 'pre-update $STAMP'."
     if git stash push -u -m "pre-update $STAMP" >/dev/null; then
@@ -74,20 +95,6 @@ if [ -n "$(git status --porcelain)" ]; then
         git status --short --branch | head -10
         exit 1
     fi
-fi
-
-echo "  Fetching..."
-git fetch --quiet origin
-
-# A checkout that tracks nothing fails the merge below with a message about
-# divergence, which sends the reader looking for the wrong problem.
-if ! git rev-parse --abbrev-ref --symbolic-full-name "@{upstream}" >/dev/null 2>&1; then
-    echo ""
-    echo "  ERROR: this copy isn't tracking a branch on GitHub, so there's"
-    echo "  nothing to update from. Send this to Erik:"
-    echo ""
-    git status --short --branch | head -5
-    exit 1
 fi
 
 # --ff-only: refuse to invent a merge commit on a user's machine. If the
@@ -115,14 +122,3 @@ echo ""
 
 echo "  Update complete. Build: $AFTER"
 echo "  Restart DaVinci Resolve, then run Workspace > Scripts > LAB37 Check."
-if [ -n "$STASHED" ]; then
-    # Setup prints ~40 lines, so the earlier notice has scrolled off. Anyone
-    # who had work in progress needs to see this at the point they stop
-    # reading, not before a wall of pip output.
-    echo ""
-    echo "  ----------------------------------------"
-    echo "   NOTE: you had local changes. They were set aside, not deleted."
-    echo "   Get them back with:  git stash pop"
-    echo "  ----------------------------------------"
-fi
-echo ""

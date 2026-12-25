@@ -27,7 +27,7 @@ paste here
 
 ## Log
 
-<!-- /tmp/resolve_whisper.log on Mac, %TEMP%\resolve_whisper.log on Windows.
+<!-- ~/Library/Logs/resolve_whisper.log on Mac, %TEMP%\resolve_whisper.log on Windows.
      The last 30 lines are usually enough. -->
 
 ```

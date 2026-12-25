@@ -16,15 +16,16 @@ import os
 import sys
 import tempfile
 
-# Shared helpers live in caption.py (same dir). Resolve's Lua launcher cds
+# Shared helpers live in resolve_api.py (same dir). Resolve's Lua launcher cds
 # here before invoking us, but belt-and-braces for manual runs from elsewhere.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from caption import (  # noqa: E402
+from resolve_api import (  # noqa: E402
     _safe,
     _set_wav_format_compat,
     _validate_audio_only_settings,
     _restore_deliver_state,
     _restore_page,
+    _snapshot_output,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
@@ -135,35 +136,18 @@ def main():
         log.error("No project open.")
         return 1
 
+    if _safe(project.IsRenderingInProgress):
+        log.error("A render is in progress. Wait for it to finish.")
+        return 1
+
     # Snapshot the Deliver page so the user isn't left stuck on Audio Only
     # (or our temp TargetDir) after we probe/create.
     saved_fmt = _safe(project.GetCurrentRenderFormatAndCodec, _default={}) or {}
     saved_mode = _safe(project.GetCurrentRenderMode)
     saved_page = _safe(resolve.GetCurrentPage)
 
-    # There is no getter for the Deliver page's output path/filename, so read
-    # them off a throwaway probe job. _validate() below overwrites TargetDir
-    # with a temp dir to make AddRenderJob work on Resolve 21, and without
-    # this snapshot that temp path is what the user finds in their Deliver
-    # page afterwards -- their own output location, silently replaced.
-    saved_target_dir = None
-    saved_custom_name = None
-    _pre = _safe(project.GetRenderJobList, _default=[]) or []
-    _pre_ids = {j.get("JobId") for j in _pre if isinstance(j, dict) and j.get("JobId")}
-    snapshot_failed = True
-    output_mutated = False   # _validate() is what overwrites TargetDir
-    _probe_id = _safe(project.AddRenderJob)
-    if _probe_id:
-        try:
-            for j in (_safe(project.GetRenderJobList, _default=[]) or []):
-                if isinstance(j, dict) and j.get("JobId") == _probe_id:
-                    saved_target_dir = j.get("TargetDir")
-                    saved_custom_name = j.get("CustomName")
-                    snapshot_failed = False
-                    break
-        finally:
-            if _probe_id not in _pre_ids:
-                _safe(project.DeleteRenderJob, _probe_id)
+    saved_job, _ = _snapshot_output(project)
+    output_mutated = False
     try:
         existing = project.GetRenderPresetList() or []
         already_exists = PRESET_NAME in existing
@@ -221,9 +205,11 @@ def main():
         log.info("Done. Preset created and validated.")
         return 0
     finally:
-        _restore_deliver_state(project, saved_fmt, saved_mode,
-                               saved_target_dir, saved_custom_name,
-                               snapshot_failed and output_mutated)
+        _restore_deliver_state(
+            project, saved_fmt, saved_mode, saved_job.get("TargetDir"),
+            saved_job.get("CustomName"), output_mutated and saved_job.get("TargetDir") is None,
+            saved_job=saved_job,
+        )
         _restore_page(resolve, saved_page)
 
 

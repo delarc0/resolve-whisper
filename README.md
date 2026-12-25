@@ -26,6 +26,7 @@ You can [try it without opening Resolve](#try-a-file-without-resolve).
 
 ## Install
 
+Use 64-bit Python 3.11 through 3.14. We recommend 3.12 on both platforms.
 Keep the cloned folder in place. Resolve runs the scripts from there.
 For help from an AI assistant, see the [assisted install guide](AGENT_INSTALL.md).
 
@@ -123,9 +124,9 @@ ALL CAPS is handled by the tool itself (`"uppercase": true` in the config,
 on by default) since Resolve has no caps transform.
 
 Each Resolve run writes a new file named `<timeline> YYYYMMDD-HHMMSS.srt` so Resolve
-never re-imports a stale cached version. The tool's own files older than 30
-days are cleaned up automatically (set `keep_srt_days` to 0 in the config to
-disable); other SRT files in the folder are never touched.
+never re-imports a stale cached version. New installs keep every file.
+Upgrading preserves your settings. If you have an older install, check
+`keep_srt_days` in `caption_config.json` and set it to `0` to keep old captions.
 
 ---
 
@@ -142,7 +143,7 @@ After running once, a `caption_config.json` file appears in the install folder. 
 | `min_duration_s` | `1.0` | Shortest a subtitle stays on screen (seconds) |
 | `max_duration_s` | `7.0` | Longest a subtitle stays on screen (seconds) |
 | `max_words_per_caption` | `0` | `0` = fill lines normally. `1-5` = karaoke-style word chunks (what Reels uses) |
-| `keep_srt_days` | `30` | Auto-delete this tool's old SRTs (0 = never). Only ever runs in the default `~/Desktop/Captions` folder, never in a custom `output_dir` |
+| `keep_srt_days` | `0` | Set a positive number to delete timestamped SRTs older than this many days in the default Captions folder. Leave it at zero to keep all files. |
 | `uppercase` | `true` | ALL CAPS caption text (Resolve has no caps transform) |
 | `use_kb_whisper` | `true` | Use KB-Whisper for Swedish (see below). Set `false` to force stock large-v3 |
 | `initial_prompt` | `null` | Context hint for Whisper, e.g. names/jargon in the video |
@@ -183,16 +184,18 @@ timeline start rather than risk shifting them wrongly.
 .\update.ps1         # Windows
 ```
 
-Pulls the latest code and re-runs setup. Use this rather than `git pull` on
-its own: the menu entries are copies that live inside Resolve's Scripts
-folder, so pulling alone updates the engine and leaves the buttons stale.
+The updater fetches the latest code, upgrades compatible dependencies and
+copies the menu entries into Resolve. It tests audio decoding and speech
+detection with the bundled recording before replacing the menu entries.
+If the old Python environment is incompatible, setup saves it under
+`.venv.previous.<timestamp>` and creates a new one.
 
 Local edits are stashed, not discarded (`git stash pop` to get them back).
 Restart Resolve afterwards, then run **LAB37 Check**.
 
 To see which build you are on, run LAB37 Check, or look at the first line of
 the run log: `resolve-whisper build <sha> (<date>)`. The log is
-`/tmp/resolve_whisper.log` on Mac and `%TEMP%\resolve_whisper.log` on
+`~/Library/Logs/resolve_whisper.log` on Mac and `%TEMP%\resolve_whisper.log` on
 Windows.
 
 ---
@@ -204,9 +207,16 @@ Run this once after install and after any DaVinci Resolve update:
 **From Resolve:** Workspace > Scripts > **LAB37 Check**
 **Or terminal:** `./.venv/bin/python caption.py --check`
 
-It validates the Python environment, ffmpeg, the VAD model, the Resolve
-connection, and the `Audio Only` render preset (creating it if missing).
-Output goes to `/tmp/resolve_whisper_check.log` when launched from Resolve.
+Check decodes the sample, detects speech, checks the output folder and
+connects to Resolve. It also checks the `Audio Only` render preset and
+creates it if missing. The report is `~/Library/Logs/resolve_whisper_check.log`
+on Mac and `%TEMP%\resolve_whisper_check.log` on Windows.
+
+**Save custom export settings as a preset first.** Both Check and timeline
+captioning use the Deliver page. They restore the format, codec, mode,
+destination and export settings that Resolve reports. The API can omit
+unsaved settings such as quality or the custom filename. Check Deliver
+before your next export.
 
 ## Troubleshooting
 
@@ -242,11 +252,13 @@ or cancel it from its progress window, then try again.
 Run **LAB37 Check** - it'll create the preset for you.
 
 **"'Audio Only' preset is misconfigured"**
-The preset was edited (probably exported as video by accident). Recreate it:
-`./.venv/bin/python create_audio_only_preset.py --force`
+Run **LAB37 Check**. Resolve 21 supplies a factory preset. On older
+versions, save your custom settings first. To replace a broken preset,
+run `./.venv/bin/python create_audio_only_preset.py --force` on Mac or
+`.\.venv\Scripts\python.exe create_audio_only_preset.py --force` on Windows.
 
 **Render starts but never completes / log shows "Render timed out"**
-Check `/tmp/resolve_whisper.log`. If the render genuinely got stuck (not just slow), it usually means another job is queued and the render queue got confused. Open the Deliver page, clear stuck jobs, and run again.
+Check the run log and the queue on the Deliver page. Wait for any other render to finish, then try again.
 
 **Resolve scripts menu vanished after a Resolve update**
 Re-run setup so the Lua launchers get re-copied to the new Scripts folder, then run **LAB37 Check** to confirm.
@@ -263,14 +275,16 @@ You can also use it outside of Resolve to caption any audio/video file:
 .venv/bin/python caption.py --file clip.mov --language auto
 ```
 
-File mode defaults to Swedish on a fresh install. The SRT appears next to the source file. Use `--output new-name.srt` to keep an existing SRT with the same name.
+File mode defaults to Swedish on a fresh install. If `video.srt` exists,
+the next run writes `video (2).srt`. An explicit `--output` replaces
+the chosen SRT.
 
 ---
 
 ## Requirements
 
 - DaVinci Resolve Studio 18+ for the timeline workflow. File mode runs independently.
-- Python 3.10+
+- Python 3.11 through 3.14 (64-bit)
 - Mac (Apple Silicon, mlx backend) or Windows 10/11 (faster-whisper backend;
   NVIDIA GPU used automatically via CUDA, else CPU)
 - About 3 GB per model, plus Python dependencies and optional CUDA libraries

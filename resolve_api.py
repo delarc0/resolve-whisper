@@ -7,6 +7,7 @@ function that needs to report progress, render_audio, takes an on_status
 callback and the caller decides what that means.
 """
 import logging
+import math
 import os
 import time
 
@@ -52,6 +53,8 @@ def get_timeline_info(resolve):
     fps_str = timeline.GetSetting("timelineFrameRate")
     try:
         fps = float(fps_str)
+        if not math.isfinite(fps) or fps <= 0:
+            raise ValueError
     except (ValueError, TypeError):
         fps = 24.0
         log.warning(f"Could not read frame rate (got '{fps_str}'), defaulting to {fps}")
@@ -218,7 +221,20 @@ def _expected_output_path(job_settings: dict, output_dir: str, fallback_name: st
     return ""
 
 
-def _delete_job_if_ours(project, job_id: str, pre_existing_ids: set):
+def _job_settings(project, job_id):
+    jobs = _safe(project.GetRenderJobList) or []
+    return next((job for job in jobs
+                 if isinstance(job, dict) and job.get("JobId") == job_id), None)
+
+
+def _same_output_dir(settings, output_dir):
+    try:
+        return os.path.samefile(settings["TargetDir"], output_dir)
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
+
+
+def _delete_job_if_ours(project, job_id: str | None, pre_existing_ids: set):
     """Only delete the job we added; never touch jobs the user had queued."""
     if not job_id:
         return
@@ -271,9 +287,42 @@ def _restore_page(resolve, saved_page):
         log.debug(f"page restore failed: {e}")
 
 
+def _snapshot_output(project):
+    """Read the current export settings via a temporary, unstarted queue entry."""
+    jobs = _safe(project.GetRenderJobList) or []
+    existing = {j.get("JobId") for j in jobs if isinstance(j, dict) and j.get("JobId")}
+    probe_id = None
+    try:
+        probe_id = _safe(project.AddRenderJob)
+        if not probe_id or probe_id in existing:
+            return {}, existing
+        return _job_settings(project, probe_id) or {}, existing
+    finally:
+        _delete_job_if_ours(project, probe_id, existing)
+
+
+def _restorable_settings(job):
+    """Only copy fields shared by RenderJobInfo and SetRenderSettings."""
+    settings = {}
+    for key in ("ExportVideo", "ExportAudio"):
+        value = job.get("Is" + key, job.get(key))
+        if value in (True, 1, "1", "true", "True"):
+            settings[key] = True
+        elif value in (False, 0, "0", "false", "False"):
+            settings[key] = False
+    for key in ("FormatWidth", "FormatHeight", "AudioBitDepth", "AudioSampleRate", "FrameRate"):
+        try:
+            number = float(job.get(key))
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if number > 0 and math.isfinite(number) and (key == "FrameRate" or number.is_integer()):
+            settings[key] = number if key == "FrameRate" else int(number)
+    return settings
+
+
 def _restore_deliver_state(project, saved_fmt: dict, saved_mode,
                            saved_target_dir=None, saved_custom_name=None,
-                           clear_unknown_output: bool = False):
+                           clear_unknown_output: bool = False, *, saved_job=None):
     """Put the Deliver page back to roughly what the user had before our run.
 
     We can restore format/codec/mode (the API exposes getters) but not the
@@ -290,6 +339,10 @@ def _restore_deliver_state(project, saved_fmt: dict, saved_mode,
             _safe(project.SetCurrentRenderFormatAndCodec, fmt, codec)
     if saved_mode is not None:
         _safe(project.SetCurrentRenderMode, saved_mode)
+    if saved_job:
+        settings = _restorable_settings(saved_job)
+        if settings and not _safe(project.SetRenderSettings, settings):
+            log.warning("Resolve could not restore all export settings. Check Deliver before exporting.")
     # Put the user's own output location back. Blanking these unconditionally
     # (the old behaviour) destroyed the user's Deliver page path and filename
     # on every run AND every health check -- our temp dir was not the only
@@ -312,7 +365,7 @@ def _restore_deliver_state(project, saved_fmt: dict, saved_mode,
 
 
 def _render_offset_s(job_settings: dict, timeline, fps: float,
-                     audio_path: str = None) -> float:
+                     audio_path: str | None = None) -> float:
     """Seconds between the timeline start and the start of the rendered audio.
 
     When the render covers an in/out RANGE, the audio (and every Whisper
@@ -355,6 +408,8 @@ def _render_offset_s(job_settings: dict, timeline, fps: float,
     # timeline.GetMarkInOut() is NOT a safe fallback: it reports the LIVE
     # marks (which the user may have changed during a long render) and its
     # frame base is ambiguous versus GetStartFrame.
+    if mark_in is None:
+        return 0.0
     try:
         offset_frames = int(mark_in) - int(start_frame)
     except (TypeError, ValueError):
@@ -396,10 +451,8 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
     the status file itself. Omit it and the render runs silent.
 
     Quick Export's preset universe is built-in only and can't see the user's
-    'Audio Only' preset, so we use LoadRenderPreset + AddRenderJob. To avoid
-    leaving the Deliver page in a polluted state (temp /var/folders paths
-    sticking around), we re-load the preset at the end so the page resets
-    to a clean known state with no TargetDir override.
+    'Audio Only' preset, so we use LoadRenderPreset + AddRenderJob. Restore
+    the previous output location, format and mode even if setup is cancelled.
 
     Hardened:
       - Polls GetRenderJobStatus(jobId) so other queued jobs don't confuse us
@@ -426,6 +479,10 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
         log.error(f"Output dir not writable: {output_dir}")
         return None, 0.0
 
+    if _safe(project.IsRenderingInProgress):
+        log.error("A render is already running. Wait for it to finish.")
+        return None, 0.0
+
     presets = _safe(project.GetRenderPresetList, _default=[]) or []
     if _AUDIO_PRESET_NAME not in presets:
         log.error(f"'{_AUDIO_PRESET_NAME}' render preset not found in this project.")
@@ -440,96 +497,59 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
     saved_fmt = _safe(project.GetCurrentRenderFormatAndCodec, _default={}) or {}
     saved_mode = _safe(project.GetCurrentRenderMode)
 
-    # Snapshot pre-existing job ids so we never delete jobs the user queued.
-    existing_jobs = _safe(project.GetRenderJobList, _default=[]) or []
-    pre_existing_ids = {j.get("JobId") for j in existing_jobs if isinstance(j, dict) and j.get("JobId")}
-
-    # There is no getter for the Deliver page's output path/filename, but a
-    # throwaway probe job reports them -- so snapshot via one, then delete
-    # it. Without this the restore blanked the user's own output location on
-    # every run and every health check.
-    saved_target_dir = None
-    saved_custom_name = None
-    snapshot_failed = True
-    output_mutated = False   # did we actually overwrite TargetDir/CustomName?
-    probe_id = _safe(project.AddRenderJob)
-    if probe_id:
-        try:
-            for j in (_safe(project.GetRenderJobList, _default=[]) or []):
-                if isinstance(j, dict) and j.get("JobId") == probe_id:
-                    saved_target_dir = j.get("TargetDir")
-                    saved_custom_name = j.get("CustomName")
-                    snapshot_failed = False
-                    break
-        finally:
-            # Delete the probe even if the readback raises, or it leaks
-            # into the user's render queue.
-            _delete_job_if_ours(project, probe_id, pre_existing_ids)
-
-    log.info(f"Loading '{_AUDIO_PRESET_NAME}' preset...")
-    if not _safe(project.LoadRenderPreset, _AUDIO_PRESET_NAME):
-        log.error(f"LoadRenderPreset('{_AUDIO_PRESET_NAME}') failed.")
-        # A failed load can still have applied part of the preset, so put
-        # the Deliver page back rather than assuming nothing changed.
-        _restore_deliver_state(project, saved_fmt, saved_mode,
-                               saved_target_dir, saved_custom_name,
-                               snapshot_failed and output_mutated)
-        return None, 0.0
-
-    output_mutated = True
-    if not _safe(project.SetRenderSettings, {
-        "TargetDir": output_dir,
-        "CustomName": wav_name,
-    }):
-        log.warning("SetRenderSettings returned falsy; continuing.")
-
-    job_id = _safe(project.AddRenderJob)
-    if not job_id:
-        log.error("AddRenderJob returned no id.")
-        _restore_deliver_state(project, saved_fmt, saved_mode,
-                               saved_target_dir, saved_custom_name,
-                               snapshot_failed and output_mutated)
-        return None, 0.0
-
-    # Validate the queued job actually exports audio (catches a tampered preset).
-    job_settings = {}
-    all_jobs = _safe(project.GetRenderJobList, _default=[]) or []
-    for j in all_jobs:
-        if isinstance(j, dict) and j.get("JobId") == job_id:
-            job_settings = j
-            break
-    problems = _validate_audio_only_settings(job_settings)
-    if problems:
-        log.error(
-            f"'{_AUDIO_PRESET_NAME}' preset is misconfigured: " + "; ".join(problems)
-        )
-        log.error("Recreate it: python caption.py --check")
-        _delete_job_if_ours(project, job_id, pre_existing_ids)
-        _restore_deliver_state(project, saved_fmt, saved_mode,
-                               saved_target_dir, saved_custom_name,
-                               snapshot_failed and output_mutated)
-        return None, 0.0
-    codec_note = _audio_codec_warning(job_settings, _safe(get_resolve))
-    if codec_note:
-        log.warning(f"'{_AUDIO_PRESET_NAME}' preset: {codec_note}")
-
-    log.info("Rendering timeline audio...")
-    audio_path = None
+    saved_job, pre_existing_ids = _snapshot_output(project)
+    output_mutated = False
+    job_id = None
+    rendering = False
     try:
+        log.info(f"Loading '{_AUDIO_PRESET_NAME}' preset...")
+        if not _safe(project.LoadRenderPreset, _AUDIO_PRESET_NAME):
+            log.error(f"LoadRenderPreset('{_AUDIO_PRESET_NAME}') failed.")
+            return None, 0.0
+
+        output_mutated = True
+        if not _safe(project.SetRenderSettings, {
+            "TargetDir": output_dir,
+            "CustomName": wav_name,
+        }):
+            log.error("Resolve rejected the temporary render destination.")
+            return None, 0.0
+
+        job_id = _safe(project.AddRenderJob)
+        if not job_id or job_id in pre_existing_ids:
+            log.error("AddRenderJob did not return a new job id.")
+            return None, 0.0
+
+        # A failed settings change can leave the user's last export folder
+        # active. Do not start a job unless the queue confirms our destination.
+        job_settings = _job_settings(project, job_id)
+        if not job_settings or not _same_output_dir(job_settings, output_dir):
+            log.error("Could not verify the queued job's temporary destination.")
+            return None, 0.0
+        problems = _validate_audio_only_settings(job_settings)
+        if problems:
+            log.error(f"'{_AUDIO_PRESET_NAME}' preset is misconfigured: " + "; ".join(problems))
+            return None, 0.0
+        codec_note = _audio_codec_warning(job_settings, _safe(get_resolve))
+        if codec_note:
+            log.warning(f"'{_AUDIO_PRESET_NAME}' preset: {codec_note}")
+
+        log.info("Rendering timeline audio...")
         if not _start_rendering_compat(project, job_id):
             log.error("StartRendering failed across all known signatures.")
             return None, 0.0
 
+        rendering = True
         start = time.time()
         last_pct = -1
         empty_polls = 0
         while time.time() - start < _RENDER_TIMEOUT_S:
-            status = _safe(project.GetRenderJobStatus, job_id, _default={}) or {}
+            poll = _safe(project.GetRenderJobStatus, job_id, _default={}) or {}
 
             # Resolve quitting/crashing mid-render makes every API call
             # return empty through _safe. Detect it instead of spinning
             # silently for the full 30-minute timeout.
-            if not status:
+            if not poll:
                 empty_polls += 1
                 if empty_polls >= 20:  # ~10s of nothing back
                     if not _safe(project.GetName):
@@ -540,8 +560,8 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
             else:
                 empty_polls = 0
 
-            job_status = status.get("JobStatus", "")
-            pct = status.get("CompletionPercentage", 0)
+            job_status = poll.get("JobStatus", "")
+            pct = poll.get("CompletionPercentage", 0)
             try:
                 pct_int = int(pct)
             except (ValueError, TypeError):
@@ -554,6 +574,7 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
             status("rendering_audio", f"{pct_int}% complete", progress=pct_int)
 
             if job_status == "Complete":
+                rendering = False
                 break
             if job_status in ("Failed", "Cancelled"):
                 log.error(f"Render ended with status: {job_status}")
@@ -565,11 +586,10 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
             return None, 0.0
 
         # Resolve output path from the job's actual settings.
-        job_settings_post = {}
-        for j in (_safe(project.GetRenderJobList, _default=[]) or []):
-            if isinstance(j, dict) and j.get("JobId") == job_id:
-                job_settings_post = j
-                break
+        job_settings_post = _job_settings(project, job_id) or job_settings
+        if not _same_output_dir(job_settings_post, output_dir):
+            log.error("Render destination changed while rendering.")
+            return None, 0.0
         audio_path = _expected_output_path(job_settings_post, output_dir, wav_name)
         if not audio_path or not os.path.exists(audio_path):
             log.error("Render reported complete but audio file not found.")
@@ -597,11 +617,13 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
         return audio_path, offset_s
 
     except KeyboardInterrupt:
-        log.warning("Interrupted; stopping render and cleaning up...")
-        _safe(project.StopRendering)
+        if rendering:
+            log.warning("Interrupted during render. Stopping the job.")
+            _safe(project.StopRendering)
         raise
     finally:
         _delete_job_if_ours(project, job_id, pre_existing_ids)
         _restore_deliver_state(project, saved_fmt, saved_mode,
-                               saved_target_dir, saved_custom_name,
-                               snapshot_failed and output_mutated)
+                               saved_job.get("TargetDir"), saved_job.get("CustomName"),
+                               output_mutated and saved_job.get("TargetDir") is None,
+                               saved_job=saved_job)

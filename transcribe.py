@@ -3,7 +3,6 @@ Whisper transcription engine with word-level timestamps.
 Adapted from a real-time dictation transcriber for file-based captioning.
 """
 import logging
-import re
 from dataclasses import dataclass
 
 from config import cfg
@@ -30,19 +29,12 @@ class TranscriptionError(RuntimeError):
     model off to check their in/out points.
     """
 
-# Filler words to strip (Swedish + English)
-# Note: "typ" removed -- it is a real Swedish word ("type/kind of")
-# Note: "you know" removed -- fullmatch on single words can never match it
-# Note: "oh" removed -- it carries meaning in English ("Oh no", "Oh really?")
-# Note: "alltså" removed -- it means "thus/therefore", not a pure filler.
-#       Deleting it also deleted the sentence-ending punctuation attached to
-#       it, which merged two sentences into one caption stretch. The slangy
-#       "asså" stays.
-FILLER_WORDS = re.compile(
-    r"(um|uh|uhm|hmm|ah|eh|"
-    r"liksom|asså|öh|äh)",
-    re.IGNORECASE,
-)
+# Only remove unambiguous hesitations in languages we know. "um" is a
+# preposition in German and Swedish "liksom" can mean "as well as".
+FILLER_WORDS = {
+    "en": {"um", "uh", "uhm", "hmm", "ah", "eh"},
+    "sv": {"öh", "äh", "eh", "hmm", "asså"},
+}
 
 # Whisper hallucination patterns (common on silence/noise)
 HALLUCINATIONS = {
@@ -79,7 +71,7 @@ class Segment:
     words: list  # list of Word
 
 
-def clean_word(text: str) -> str:
+def clean_word(text: str, language=None) -> str:
     """Clean a single word - remove filler words and Whisper annotations."""
     stripped = text.strip()
     if not stripped:
@@ -101,11 +93,11 @@ def clean_word(text: str) -> str:
     # A token with no word characters at all is an artifact, not a word
     # (bare "-", "...", "♪"). Left in, it becomes a caption whose text is
     # empty once punctuation is stripped.
-    if not any(ch.isalnum() for ch in stripped):
+    if not any(ch.isalnum() or ch in "%‰€$£¥&+=" for ch in stripped):
         return ""
 
     lower = stripped.lower().strip(".,!?;:")
-    if FILLER_WORDS.fullmatch(lower):
+    if lower in FILLER_WORDS.get(language, ()):
         return ""
     return stripped
 
@@ -129,6 +121,42 @@ def _avg_probability(probs) -> float:
     if not probs:
         return 0.0
     return sum(probs) / len(probs)
+
+
+def _caption_segment(text, raw_words, language, offset=0.0, limit=float("inf")):
+    """Join Whisper subwords before filtering or deciding caption boundaries."""
+    pieces = []
+    # Whisper groups words by spaces except in languages with no such boundary.
+    spaced = language not in {"zh", "ja", "th", "lo", "my", "yue", "km"}
+    for token, start, end, prob in raw_words:
+        if not token or not token.strip():
+            continue
+        if start is None or end is None:
+            log.warning("Skipping a word without timestamps.")
+            continue
+        start = min(limit, offset + max(0.0, float(start)))
+        end = min(limit, offset + max(0.0, float(end)))
+        prob = 1.0 if prob is None else float(prob)
+        if pieces and spaced and not token[0].isspace():
+            # Whisper may return " e", "-post" or " 50", "%". The suffix
+            # shares the word's confidence and extends its end time.
+            pieces[-1].text += token
+            pieces[-1].end = max(pieces[-1].end, end)
+        else:
+            pieces.append(Word(token.strip(), start, end, prob))
+
+    if is_hallucination(text, _avg_probability(w.probability for w in pieces)):
+        return None
+    threshold = cfg.get("min_word_probability", 0.0) or 0.0
+    words = []
+    for word in pieces:
+        cleaned = clean_word(word.text, language)
+        if cleaned and word.probability >= threshold:
+            word.text = cleaned
+            words.append(word)
+    if not words:
+        return None
+    return Segment(" ".join(w.text for w in words), words[0].start, words[-1].end, words)
 
 
 class Transcriber:
@@ -209,6 +237,7 @@ class Transcriber:
         # Configure the same cached model that transcribe() will use. A
         # custom conversion of a different size keeps its own defaults.
         model = ModelHolder.get_model(self.model_name, dtype=mx.float16)
+        self.model = model
         if (model.dims.n_text_layer, model.dims.n_text_head) == (32, 20):
             model.set_alignment_heads(np.asarray(_LARGE_V3_HEADS, dtype=np.int32))
 
@@ -273,39 +302,10 @@ class Transcriber:
                 except Exception:
                     pass
 
-            seg_avg_prob = _avg_probability(
-                w.probability for w in (seg.words or [])
-            )
-            if is_hallucination(seg.text, seg_avg_prob):
-                log.debug(f"Dropping hallucination (avg prob {seg_avg_prob:.2f}): {seg.text!r}")
-                continue
-
-            min_prob = float(cfg.get("min_word_probability", 0.0) or 0.0)
-            words = []
-            if seg.words:
-                for w in seg.words:
-                    cleaned = clean_word(w.word)
-                    if not cleaned:
-                        continue
-                    if min_prob > 0 and w.probability < min_prob:
-                        log.debug(f"Drop low-confidence word ({w.probability:.2f}): {cleaned!r}")
-                        continue
-                    words.append(Word(
-                        text=cleaned,
-                        start=w.start,
-                        end=w.end,
-                        probability=w.probability,
-                    ))
-
-            if words:
-                text = " ".join(w.text for w in words)
-                text = re.sub(r"  +", " ", text).strip()
-                segments.append(Segment(
-                    text=text,
-                    start=words[0].start,
-                    end=words[-1].end,
-                    words=words,
-                ))
+            words = ((w.word, w.start, w.end, w.probability) for w in (seg.words or []))
+            segment = _caption_segment(seg.text, words, cfg["language"] or getattr(info, "language", None))
+            if segment:
+                segments.append(segment)
 
         try:
             if on_progress:
@@ -430,6 +430,26 @@ class Transcriber:
             log.warning(f"VAD pre-pass failed ({e}). Using whole file.")
             return whole
 
+    def _detect_language(self, audio, ranges):
+        """Use up to 30 seconds of speech so a short greeting cannot decide Auto."""
+        import mlx.core as mx
+        import numpy as np
+        from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_trim
+
+        samples = []
+        remaining = N_SAMPLES
+        for start, end in ranges:
+            chunk = audio[start:min(end, start + remaining)]
+            samples.append(chunk)
+            remaining -= len(chunk)
+            if remaining <= 0:
+                break
+        if self.model is None:
+            raise TranscriptionError("MLX model is unavailable")
+        mel = log_mel_spectrogram(np.concatenate(samples), n_mels=self.model.dims.n_mels)
+        _, probabilities = self.model.detect_language(pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16))
+        return max(probabilities, key=probabilities.get)
+
     def _transcribe_mlx(self, audio_path: str, on_progress=None) -> list:
         audio = self._load_mono_16k(audio_path)
         if not audio.any():
@@ -439,7 +459,11 @@ class Transcriber:
         # clip starts. After a pause, the first word can land seconds early.
         # Slice the shared buffer and put each word back on the source clock.
         segments = []
-        for start, end in self._speech_ranges(audio):
+        ranges = self._speech_ranges(audio)
+        if language is None and len(ranges) > 1:
+            language = self._detect_language(audio, ranges)
+            log.info(f"Detected language: {language}")
+        for start, end in ranges:
             result = self._mlx.transcribe(
                 audio[start:end], path_or_hf_repo=self.model_name,
                 language=language, word_timestamps=True,
@@ -448,62 +472,18 @@ class Transcriber:
             if language is None and result.get("language"):
                 language = result["language"]
                 log.info(f"Detected language: {language}")
-            segments.extend(self._mlx_segments(result.get("segments", []),
-                                               start / 16000, end / 16000))
+            for seg in result.get("segments", []):
+                words = ((w.get("word") or w.get("text"), w.get("start"),
+                          w.get("end"), w.get("probability"))
+                         for w in (seg.get("words") or []))
+                segment = _caption_segment(seg.get("text", ""), words, language,
+                                           start / 16000, end / 16000)
+                if segment:
+                    segments.append(segment)
 
         if on_progress:
             try:
                 on_progress(100)
             except Exception:
                 pass
-        return segments
-
-    @staticmethod
-    def _mlx_segments(raw_segs, offset, limit):
-        segments = []
-        for seg in raw_segs:
-            seg_text = seg.get("text", "").strip()
-            raw_words = seg.get("words", []) or []
-            seg_avg_prob = _avg_probability(w.get("probability") for w in raw_words)
-            if is_hallucination(seg_text, seg_avg_prob):
-                log.debug(f"Dropping hallucination (avg prob {seg_avg_prob:.2f}): {seg_text!r}")
-                continue
-
-            min_prob = float(cfg.get("min_word_probability", 0.0) or 0.0)
-            words = []
-            for w in raw_words:
-                cleaned = clean_word(w.get("word", "") or w.get("text", ""))
-                if not cleaned:
-                    continue
-                # No `or 1.0` here: a genuine 0.0 probability must stay 0.0,
-                # only a MISSING key defaults to 1.0 (assume good faith).
-                prob = w.get("probability")
-                prob = 1.0 if prob is None else float(prob)
-                if min_prob > 0 and prob < min_prob:
-                    log.debug(f"Drop low-confidence word ({prob:.2f}): {cleaned!r}")
-                    continue
-                start = w.get("start")
-                end = w.get("end")
-                if start is None or end is None:
-                    # A word with no timing would land at t=0 and corrupt
-                    # ordering. Malformed and rare: drop it, loudly.
-                    log.warning(f"Word missing timestamps, dropping: {cleaned!r}")
-                    continue
-                words.append(Word(
-                    text=cleaned,
-                    start=min(limit, offset + max(0.0, float(start))),
-                    end=min(limit, offset + max(0.0, float(end))),
-                    probability=prob,
-                ))
-
-            if words:
-                text = " ".join(w.text for w in words)
-                text = re.sub(r"  +", " ", text).strip()
-                segments.append(Segment(
-                    text=text,
-                    start=words[0].start,
-                    end=words[-1].end,
-                    words=words,
-                ))
-
         return segments

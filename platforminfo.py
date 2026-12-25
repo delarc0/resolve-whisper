@@ -64,14 +64,9 @@ def resolve_script_lib() -> str:
 
 
 def log_dir() -> str:
-    """Directory for the tool's log files.
-
-    Deliberately NOT tempfile.gettempdir() on Mac: a GUI-launched Resolve
-    hands its children a private TMPDIR (/var/folders/.../T), so a log
-    written there is invisible to anyone following the documented
-    `cat /tmp/resolve_whisper*.log`. The Lua launcher already redirects
-    stdout to /tmp, so both halves agree here.
-    """
+    """Keep caption logs private to the editor who started the run."""
+    if IS_MAC:
+        return os.path.expanduser("~/Library/Logs")
     if IS_WIN:
         import tempfile
         return os.environ.get("TEMP") or tempfile.gettempdir()
@@ -166,7 +161,24 @@ def find_tool(name: str):
 
 def default_output_dir() -> str:
     """Where SRTs land when nothing else is configured."""
-    return os.path.join(os.path.expanduser("~"), "Desktop", "Captions")
+    desktop = os.path.expanduser("~/Desktop")
+    if IS_WIN:
+        # Windows can redirect the Desktop to OneDrive or another drive.
+        try:
+            import winreg
+            key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as folder:
+                desktop = os.path.expandvars(winreg.QueryValueEx(folder, "Desktop")[0])
+        except (ImportError, OSError):
+            pass
+    return os.path.join(desktop, "Captions")
+
+
+def captions_dir(override=None):
+    """Use the same destination for preflight and the actual render."""
+    from config import cfg
+    path = override or cfg.get("output_dir") or default_output_dir()
+    return os.path.abspath(os.path.expanduser(path))
 
 
 def audio_duration_s(path: str) -> float:

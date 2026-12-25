@@ -169,7 +169,7 @@ def main() -> int:
 
     settings = run_dialog()
     if settings is None:
-        return 1
+        return 3
     save_settings(settings)
     print("SETTINGS:" + json.dumps(settings))
     return 0

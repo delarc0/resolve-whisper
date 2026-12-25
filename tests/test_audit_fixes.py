@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -95,12 +96,8 @@ class TestCleanupOwnFilesOnly(unittest.TestCase):
             os.utime(foreign_old, (old, old))
 
             # Cleanup only ever runs in the tool's OWN output folder.
-            orig = platforminfo.default_output_dir
-            platforminfo.default_output_dir = lambda: d
-            try:
+            with patch.object(platforminfo, "default_output_dir", return_value=d):
                 _cleanup_old_srts(d, keep_days=30)
-            finally:
-                platforminfo.default_output_dir = orig
 
             self.assertFalse(os.path.exists(own_old), "own stale file should go")
             self.assertTrue(os.path.exists(foreign_old), "foreign SRT must survive")
@@ -197,6 +194,7 @@ class TestRunLock(unittest.TestCase):
         )
         holder = subprocess.Popen([_sys.executable, "-c", holder_src],
                                   stdout=subprocess.PIPE, text=True)
+        assert holder.stdout is not None
         try:
             self.assertEqual(holder.stdout.readline().strip(), "HELD")
             self.assertFalse(_acquire_run_lock(), "lock should be held")
@@ -260,8 +258,12 @@ class TestAtomicStatusWrite(unittest.TestCase):
 
 class TestCleanWord(unittest.TestCase):
     def test_fillers_stripped(self):
-        for filler in ("um", "uh", "öh", "asså", "Hmm"):
-            self.assertEqual(clean_word(filler), "")
+        for filler in ("um", "uh", "Hmm"):
+            self.assertEqual(clean_word(filler, "en"), "")
+        for filler in ("öh", "asså", "Hmm"):
+            self.assertEqual(clean_word(filler, "sv"), "")
+        self.assertEqual(clean_word("um", "de"), "um")
+        self.assertEqual(clean_word("liksom", "sv"), "liksom")
 
     def test_oh_is_kept(self):
         # "oh" carries meaning in English; removed from the filler list.

@@ -5,6 +5,7 @@
 # living in Resolve's Scripts folder, so a pull updates the launcher while
 # leaving stale presets behind. Updating always means pull + setup.
 $ErrorActionPreference = "Stop"
+$PSNativeCommandUseErrorActionPreference = $false
 # NB: ErrorActionPreference does NOT apply to native executables, so every
 # git call below has to have its exit code checked by hand. Without that,
 # a failed fetch falls through to a merge against the stale tracking ref
@@ -33,25 +34,17 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-$before = (git log -1 --format='%h (%cs)')
-Write-Host "  Current build: $before"
-
-# Local edits are stashed, never discarded (see update.sh for the reasoning).
-$stashed = $false
-if (git status --porcelain) {
-    $stamp = Get-Date -Format "yyyy-MM-dd HH:mm"
-    Write-Host "  Local changes found; setting them aside as 'pre-update $stamp'."
-    $stashed = $true
-    git stash push -u -m "pre-update $stamp" | Out-Null
+$venvPy = Join-Path $AppDir ".venv\Scripts\python.exe"
+if (Test-Path -LiteralPath $venvPy) {
+    & $venvPy -c "from caption import _acquire_run_lock; import sys; sys.exit(not _acquire_run_lock())"
     if ($LASTEXITCODE -ne 0) {
-        Write-Host ""
-        Write-Host "  ERROR: could not set your local changes aside, so the update"
-        Write-Host "  stopped rather than touching them. Send this to Erik:"
-        Write-Host ""
-        git status --short --branch
+        Write-Host "  Could not acquire the caption lock. Wait for any running job to finish."
         exit 1
     }
 }
+
+$before = (git log -1 --format='%h (%cs)')
+Write-Host "  Current build: $before"
 
 Write-Host "  Fetching..."
 git fetch --quiet origin
@@ -74,37 +67,58 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-# --ff-only: refuse to invent a merge commit on a user's machine.
-git merge --ff-only "@{upstream}" --quiet 2>$null
-if ($LASTEXITCODE -ne 0) {
-    Write-Host ""
-    Write-Host "  ERROR: can't fast-forward (this checkout has diverged from origin)."
-    Write-Host "  Send this to Erik:"
-    Write-Host ""
-    git status --short --branch
-    exit 1
+# Local edits are stashed, never discarded (see update.sh for the reasoning).
+$stashed = $false
+$changes = git status --porcelain
+if ($LASTEXITCODE -ne 0) { throw "Cannot inspect local changes." }
+if ($changes) {
+    $stamp = Get-Date -Format "yyyy-MM-dd HH:mm"
+    Write-Host "  Local changes found; setting them aside as 'pre-update $stamp'."
+    git stash push -u -m "pre-update $stamp" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ""
+        Write-Host "  ERROR: could not set your local changes aside, so the update"
+        Write-Host "  stopped rather than touching them. Send this to Erik:"
+        Write-Host ""
+        git status --short --branch
+        exit 1
+    }
+    $stashed = $true
 }
+try {
+    # --ff-only: refuse to invent a merge commit on a user's machine.
+    git merge --ff-only "@{upstream}" --quiet 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ""
+        Write-Host "  ERROR: can't fast-forward (this checkout has diverged from origin)."
+        Write-Host "  Send this to Erik:"
+        Write-Host ""
+        git status --short --branch
+        exit 1
+    }
 
-$after = (git log -1 --format='%h (%cs)')
-if ($before -eq $after) {
-    Write-Host "  Already up to date ($after)."
-} else {
-    Write-Host "  Updated: $before -> $after"
-}
+    $after = (git log -1 --format='%h (%cs)')
+    if ($before -eq $after) {
+        Write-Host "  Already up to date ($after)."
+    } else {
+        Write-Host "  Updated: $before -> $after"
+    }
 
-Write-Host ""
-Write-Host "  Re-running setup (dependencies + Resolve menu entries)..."
-Write-Host ""
-& (Join-Path $AppDir "setup.ps1")
-
-Write-Host "  Update complete. Build: $after"
-Write-Host "  Restart DaVinci Resolve, then run Workspace > Scripts > LAB37 Check."
-if ($stashed) {
-    # Setup prints ~40 lines, so the earlier notice has scrolled off.
     Write-Host ""
-    Write-Host "  ----------------------------------------"
-    Write-Host "   NOTE: you had local changes. They were set aside, not deleted."
-    Write-Host "   Get them back with:  git stash pop"
-    Write-Host "  ----------------------------------------"
+    Write-Host "  Re-running setup (dependencies + Resolve menu entries)..."
+    Write-Host ""
+    & (Join-Path $AppDir "setup.ps1")
+    if ($LASTEXITCODE -ne 0) { throw "Setup failed. Run setup.ps1 again after fixing the error." }
+
+    Write-Host "  Update complete. Build: $after"
+    Write-Host "  Restart DaVinci Resolve, then run Workspace > Scripts > LAB37 Check."
+} finally {
+    if ($stashed) {
+        # Setup prints ~40 lines, so the earlier notice has scrolled off.
+        Write-Host ""
+        Write-Host "  ----------------------------------------"
+        Write-Host "   NOTE: you had local changes. They were set aside, not deleted."
+        Write-Host "   Get them back with:  git stash pop"
+        Write-Host "  ----------------------------------------"
+    }
 }
-Write-Host ""

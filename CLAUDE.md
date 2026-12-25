@@ -56,7 +56,7 @@ assisting non-technical users. Human-facing instructions live in README.md.
   minimization (even fill, connector penalty, pause bonus) to avoid orphan
   fragments
 - `progress_ui.py` - Tk progress window; talks to caption.py via an atomic
-  JSON status file; Cancel delivers SIGTERM
+  JSON status file; Cancel delivers SIGTERM on Mac or a per-run request file on Windows
 - `settings_ui.py` - settings dialog for the Custom preset (caption.py
   --dialog spawns it); persists last-used choices to custom_settings.json,
   returns them via a SETTINGS: JSON line on stdout
@@ -76,9 +76,8 @@ install is `setup.ps1`; Mac is `setup.sh`. The OLD Windows path
 because it ran Tk dialogs INSIDE Resolve's process (froze Resolve) and had
 drifted from the hardened pipeline. Don't resurrect that in-process design;
 the current Windows support reuses the same detached-subprocess pipeline as
-Mac, which is why it can't drift. Windows-specific gotcha: Cancel sends
-SIGTERM, which is a hard kill on Windows (no cleanup finally blocks), so a
-cancelled Windows run may leave a render job behind - acceptable for now.
+Mac, which is why it can't drift. On Windows the main thread handles a cancel request at the next progress
+update so that the render queue and Deliver settings can be restored.
 
 Caption placement: SRT is imported to the Media Pool and placed on a fresh
 subtitle track via `AppendToTimeline` - which returns None even on success
@@ -125,8 +124,8 @@ site explain why. Summary so they aren't "simplified" away:
   enumerable in the pool).
 - **The Deliver page is borrowed, not owned.** Rendering mutates the render
   preset, format/codec, output path, the queue, and the page the user is
-  looking at. Every one is snapshotted and restored in a `finally`, on the
-  failure paths too - Resolve parks users on Deliver during AddRenderJob,
+  looking at. Restore settings that the API reports in a `finally`, on the
+  failure paths too. Resolve can omit quality and custom names - Resolve parks users on Deliver during AddRenderJob,
   and an early return used to leave them there. Only jobs we added are ever
   deleted.
 
