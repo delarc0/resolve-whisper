@@ -6,9 +6,9 @@ machines", not "does it cover every case".
 
 ## Before you file an issue
 
-Run the health check and paste its output. It catches almost every install
-problem on its own, and it prints the build id, which tells me which code
-you are running:
+Run the health check. Redact personal paths, project names and client
+details before sharing its output or any logs. Include the build id so we
+can check the same version.
 
 ```
 ./.venv/bin/python caption.py --check     # Mac

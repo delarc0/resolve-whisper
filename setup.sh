@@ -112,11 +112,14 @@ echo "$APP_DIR" > "$RESOLVE_SCRIPTS/resolve_whisper_path.txt"
 # Pre-create the captions output dir referenced in the post-install message
 mkdir -p "$HOME/Desktop/Captions"
 
-echo "  [4/4] Downloading AI model (first time only, ~3 GB)..."
-"$APP_DIR/.venv/bin/python3" -c "
-import mlx_whisper, numpy as np
-mlx_whisper.transcribe(np.zeros(16000, dtype=np.float32), path_or_hf_repo='mlx-community/whisper-large-v3-mlx')
-" 2>/dev/null && echo "         Model ready." || echo "         Model will download on first use instead."
+echo "  [4/4] Preparing the configured model (first download ~3 GB)..."
+# Use the runtime selection, including local conversions and the stock
+# fallback. The other model downloads only if a preset needs it.
+if (cd "$APP_DIR" && .venv/bin/python3 -c 'from transcribe import Transcriber; print("         Model ready:", Transcriber().model_name)'); then
+    echo "         Selecting another language may download a second model (~3 GB)."
+else
+    echo "  WARN: Model preparation failed. Check the error above. First use will retry."
+fi
 
 BUILD="$("$APP_DIR/.venv/bin/python3" "$APP_DIR/version.py" 2>/dev/null || echo unknown)"
 

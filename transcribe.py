@@ -12,6 +12,16 @@ import config as _config
 log = logging.getLogger(__name__)
 
 
+# Both OpenAI large-v3 and KBLab/kb-whisper-large specify these ten
+# alignment_heads in generation_config.json. The MLX weights omit them.
+# Averaging over the default 320 heads can collapse 30 s of speech into
+# the first few frames, losing words during timestamp alignment.
+_LARGE_V3_HEADS = (
+    (7, 0), (10, 17), (12, 18), (13, 12), (16, 1),
+    (17, 14), (19, 11), (21, 4), (24, 1), (25, 6),
+)
+
+
 class TranscriptionError(RuntimeError):
     """Whisper itself failed: no model, no GPU memory, undecodable audio.
 
@@ -124,50 +134,28 @@ def _avg_probability(probs) -> float:
 class Transcriber:
     def __init__(self):
         self._vad = None
+        self.model = None
         # Pick the model from the configured language: Swedish -> KB-Whisper,
         # everything else -> large-v3. Resolved once here since cfg["language"]
         # is set before the Transcriber is built.
         self.model_name = _config.model_for_language(cfg.get("language"))
         if self.model_name != _config.MODEL_SIZE:
-            log.info(f"Swedish detected -> using KB-Whisper ({self.model_name}).")
+            log.info(f"Swedish selected -> using KB-Whisper ({self.model_name}).")
         if _config.IS_MAC:
             import mlx_whisper
             self._mlx = mlx_whisper
-            self.model = None
             log.info(f"Loading model '{self.model_name}' with MLX (Metal)...")
-            # Warm up: forces model load + Metal kernel compilation at __init__
-            # so the first real transcribe() call doesn't pay the cost. Also
-            # surfaces broken downloads / configs before we render audio.
             try:
-                import numpy as np
-                self._mlx.transcribe(
-                    np.zeros(16000, dtype=np.float32),
-                    path_or_hf_repo=self.model_name,
-                )
+                self._warm_mlx()
             except Exception as e:
-                # If the Swedish KB-Whisper MLX model can't load (e.g. not yet
-                # converted/hosted), fall back to large-v3 rather than failing.
-                if self.model_name != _config.MODEL_SIZE:
-                    log.warning(
-                        f"KB-Whisper MLX load failed ({e}); "
-                        f"falling back to {_config.MODEL_SIZE}.")
-                    self.model_name = _config.MODEL_SIZE
-                    try:
-                        self._mlx.transcribe(
-                            np.zeros(16000, dtype=np.float32),
-                            path_or_hf_repo=self.model_name,
-                        )
-                    except Exception as e2:
-                        log.error(f"MLX model warm-up failed: {e2}")
-                        raise
-                else:
-                    log.error(f"MLX model warm-up failed: {e}")
+                if self.model_name == _config.MODEL_SIZE:
                     raise
+                log.warning(f"KB-Whisper MLX load failed ({e}). "
+                            f"Falling back to {_config.MODEL_SIZE}.")
+                self.model_name = _config.MODEL_SIZE
+                self._warm_mlx()
 
-            # Load silero-vad (ONNX). Used to find speech regions before
-            # transcription -- mlx_whisper's word timestamps drift after long
-            # pauses, so feeding only continuous speech eliminates the
-            # clustered/zero-duration timestamp bug entirely.
+            # Split at long pauses before asking MLX for word timestamps.
             try:
                 from silero_vad import load_silero_vad
                 self._vad = load_silero_vad(onnx=True)
@@ -176,54 +164,53 @@ class Transcriber:
                 log.warning(f"VAD model load failed: {e}; falling back to whole-file transcription.")
                 self._vad = None
         else:
-            from faster_whisper import WhisperModel
-            self._mlx = None
-            # On Windows CUDA, make CTranslate2 find torch's bundled
-            # cuBLAS/cuDNN DLLs before the model loads.
-            if _config.DEVICE == "cuda":
-                import platforminfo
-                platforminfo.add_cuda_dll_dir()
-            log.info(f"Loading model '{self.model_name}' on {_config.DEVICE} ({_config.COMPUTE_TYPE})...")
-            try:
-                self.model = WhisperModel(
-                    self.model_name,
-                    device=_config.DEVICE,
-                    compute_type=_config.COMPUTE_TYPE,
-                )
-            except Exception as e:
-                if _config.DEVICE == "cuda":
-                    err_str = str(e).lower()
-                    if "out of memory" in err_str or "oom" in err_str:
-                        log.error("GPU out of memory. Close other GPU apps.")
-                    else:
-                        log.warning(f"CUDA init failed: {e}")
-                    log.info("Falling back to CPU mode (slower but compatible)...")
-                    try:
-                        self.model = WhisperModel(
-                            self.model_name,
-                            device="cpu",
-                            compute_type="int8",
-                        )
-                    except Exception as cpu_err:
-                        log.error(f"CPU fallback also failed: {cpu_err}")
-                        raise
-                elif self.model_name != _config.MODEL_SIZE:
-                    # Swedish KB-Whisper couldn't load (first-run download
-                    # failed, disk full, HF unreachable). Fall back to the
-                    # stock model rather than losing the whole run -- this
-                    # mirrors the Mac path, and Windows is where KB-Whisper
-                    # is actually active.
-                    log.warning(f"KB-Whisper load failed ({e}); "
-                                f"falling back to {_config.MODEL_SIZE}.")
-                    self.model_name = _config.MODEL_SIZE
-                    self.model = WhisperModel(
-                        self.model_name,
-                        device=_config.DEVICE,
-                        compute_type=_config.COMPUTE_TYPE,
-                    )
-                else:
-                    raise
+            self.model = self._load_faster_whisper()
         log.info("Model loaded.")
+
+    def _load_faster_whisper(self):
+        from faster_whisper import WhisperModel
+
+        devices = [(_config.DEVICE, _config.COMPUTE_TYPE or "default")]
+        if _config.DEVICE == "cuda":
+            import platforminfo
+            platforminfo.add_cuda_dll_dir()
+            devices.append(("cpu", "int8"))
+
+        # Try KB on CPU before giving up Swedish specialization. A missing
+        # model can fail on both devices, so also try stock on the GPU.
+        models = [self.model_name]
+        if self.model_name != _config.MODEL_SIZE:
+            models.append(_config.MODEL_SIZE)
+        for name in models:
+            for device, precision in devices:
+                log.info(f"Loading model '{name}' on {device} ({precision})...")
+                try:
+                    model = WhisperModel(name, device=device, compute_type=precision)
+                except Exception as e:
+                    if name == models[-1] and device == devices[-1][0]:
+                        raise
+                    log.warning(f"Could not load {name} on {device} ({e}). Trying fallback.")
+                else:
+                    self.model_name = name
+                    return model
+
+    def _warm_mlx(self):
+        import mlx.core as mx
+        import numpy as np
+        from mlx_whisper.transcribe import ModelHolder
+
+        if self.model_name == _config.KB_WHISPER_MLX:
+            from huggingface_hub import snapshot_download
+            self.model_name = snapshot_download(
+                repo_id=self.model_name,
+                revision=_config.KB_WHISPER_MLX_REVISION,
+                allow_patterns=["config.json", "weights.safetensors"],
+            )
+        # Configure the same cached model that transcribe() will use. A
+        # custom conversion of a different size keeps its own defaults.
+        model = ModelHolder.get_model(self.model_name, dtype=mx.float16)
+        if (model.dims.n_text_layer, model.dims.n_text_head) == (32, 20):
+            model.set_alignment_heads(np.asarray(_LARGE_V3_HEADS, dtype=np.int32))
 
     def transcribe(self, audio_path: str, on_progress=None) -> list:
         """
@@ -264,6 +251,8 @@ class Transcriber:
         if cfg.get("initial_prompt"):
             kwargs["initial_prompt"] = cfg["initial_prompt"]
 
+        if self.model is None:
+            raise TranscriptionError("faster-whisper model is unavailable")
         raw_segments, info = self.model.transcribe(audio_path, **kwargs)
 
         duration = info.duration if info else 0.0
@@ -349,7 +338,7 @@ class Transcriber:
         if not ffmpeg:
             raise RuntimeError("ffmpeg not found for audio decode fallback")
         proc = subprocess.run(
-            [ffmpeg, "-v", "error", "-i", audio_path,
+            [ffmpeg, "-nostdin", "-v", "error", "-i", audio_path,
              "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
             capture_output=True, timeout=600,
         )
@@ -378,6 +367,10 @@ class Transcriber:
             info = sf.info(audio_path)
         except Exception:
             log.info("libsndfile can't read this format; decoding via ffmpeg.")
+            return cls._load_mono_16k_ffmpeg(audio_path)
+        # The decoder now shares this audio with VAD. Use ffmpeg's filtered
+        # resampler for camera audio, as MLX does when given a file path.
+        if info.samplerate != 16000 and cls._find_tool("ffmpeg"):
             return cls._load_mono_16k_ffmpeg(audio_path)
         sr = info.samplerate
         target_sr = 16000
@@ -414,84 +407,60 @@ class Transcriber:
         import platforminfo
         return platforminfo.audio_duration_s(audio_path)
 
-    def _vad_clip_timestamps(self, audio_path: str):
-        """Run silero-vad on the audio and return mlx_whisper clip_timestamps.
-
-        Returns a flat list [s1, e1, s2, e2, ...] (seconds) covering only the
-        speech regions. Returns the string "0" if VAD is unavailable, finds
-        no speech, or anything fails -- mlx_whisper interprets that as
-        "transcribe the whole file" so we degrade gracefully.
-        """
+    def _speech_ranges(self, audio):
+        """Half-open sample ranges in the original mono 16 kHz recording."""
+        whole = [(0, len(audio))]
         if self._vad is None:
-            return "0"
+            return whole
         try:
             from silero_vad import get_speech_timestamps
 
-            audio = self._load_mono_16k(audio_path)
-            if audio.size == 0:
-                log.warning("Empty audio buffer for VAD; using whole file.")
-                return "0"
-
             speech = get_speech_timestamps(
-                audio, self._vad,
-                return_seconds=True,
-                # 200ms padding so we don't clip word starts/ends. silero's
-                # 30ms default is too tight for caption-grade word timing.
-                speech_pad_ms=200,
-                # Keep VAD greedy on speech; a missed region means a word
-                # never gets transcribed at all, which is worse than including
-                # a borderline-quiet region.
-                threshold=0.4,
-                min_silence_duration_ms=300,
+                audio, self._vad, sampling_rate=16000, return_seconds=False,
+                speech_pad_ms=200, threshold=0.4,
+                # Keep short breaths inside a sentence for decoding context.
+                min_silence_duration_ms=1000,
             )
-
             if not speech:
-                log.warning("VAD found no speech regions; using whole file.")
-                return "0"
-
-            total_speech = sum(s["end"] - s["start"] for s in speech)
-            log.info(
-                f"VAD: {len(speech)} speech regions, {total_speech:.1f}s "
-                f"(of {len(audio)/16000:.1f}s audio)"
-            )
-
-            flat = []
-            for s in speech:
-                flat.append(round(float(s["start"]), 2))
-                flat.append(round(float(s["end"]), 2))
-            return flat
+                # A quiet voice may fall below the detector's threshold.
+                log.warning("VAD found no speech regions. Using whole file.")
+                return whole
+            return [(s["start"], s["end"]) for s in speech]
         except Exception as e:
-            log.warning(f"VAD pre-pass failed ({e}); using whole file.")
-            return "0"
+            log.warning(f"VAD pre-pass failed ({e}). Using whole file.")
+            return whole
 
     def _transcribe_mlx(self, audio_path: str, on_progress=None) -> list:
-        # mlx_whisper handles decoding via ffmpeg when given a path string,
-        # which covers MP4/MOV/WAV/etc. without us needing soundfile+resampy.
-        clip_timestamps = self._vad_clip_timestamps(audio_path)
-        kwargs = dict(
-            path_or_hf_repo=self.model_name,
-            language=cfg["language"],
-            word_timestamps=True,
-            # Each VAD clip is a continuous speech burst, so we don't want
-            # the decoder carrying state across clips -- it can hallucinate
-            # filler/repeats. Whole-file fallback also benefits from this
-            # because long pauses are exactly where condition_on_previous_text
-            # introduces drift.
-            condition_on_previous_text=False,
-            clip_timestamps=clip_timestamps,
-        )
-        # initial_prompt is supported by mlx_whisper too; beam_size is not
-        # (mlx decodes greedily), so that config key is Windows-only.
-        if cfg.get("initial_prompt"):
-            kwargs["initial_prompt"] = cfg["initial_prompt"]
-        result = self._mlx.transcribe(audio_path, **kwargs)
-
-        if cfg["language"] is None and result.get("language"):
-            log.info(f"Detected language: {result['language']}")
-
-        # mlx_whisper.transcribe is synchronous -- no per-segment progress.
+        audio = self._load_mono_16k(audio_path)
+        if not audio.any():
+            return []
+        language = cfg["language"]
+        # mlx-whisper 0.4.3 advances to each clip end but ignores subsequent
+        # clip starts. After a pause, the first word can land seconds early.
+        # Slice the shared buffer and put each word back on the source clock.
         segments = []
-        raw_segs = result.get("segments", [])
+        for start, end in self._speech_ranges(audio):
+            result = self._mlx.transcribe(
+                audio[start:end], path_or_hf_repo=self.model_name,
+                language=language, word_timestamps=True,
+                condition_on_previous_text=False, initial_prompt=cfg.get("initial_prompt"),
+            )
+            if language is None and result.get("language"):
+                language = result["language"]
+                log.info(f"Detected language: {language}")
+            segments.extend(self._mlx_segments(result.get("segments", []),
+                                               start / 16000, end / 16000))
+
+        if on_progress:
+            try:
+                on_progress(100)
+            except Exception:
+                pass
+        return segments
+
+    @staticmethod
+    def _mlx_segments(raw_segs, offset, limit):
+        segments = []
         for seg in raw_segs:
             seg_text = seg.get("text", "").strip()
             raw_words = seg.get("words", []) or []
@@ -522,8 +491,8 @@ class Transcriber:
                     continue
                 words.append(Word(
                     text=cleaned,
-                    start=float(start),
-                    end=float(end),
+                    start=min(limit, offset + max(0.0, float(start))),
+                    end=min(limit, offset + max(0.0, float(end))),
                     probability=prob,
                 ))
 
@@ -537,9 +506,4 @@ class Transcriber:
                     words=words,
                 ))
 
-        try:
-            if on_progress:
-                on_progress(100)
-        except Exception:
-            pass
         return segments

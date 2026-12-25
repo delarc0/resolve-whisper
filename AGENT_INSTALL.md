@@ -16,10 +16,9 @@ password.
 - The user only ever needs to do three kinds of things: click things in
   DaVinci Resolve, click things in OS dialogs, and type their password when
   the system asks.
-- If a step fails twice and you can't resolve it, stop and report it at
-  https://github.com/delarc0/resolve-whisper/issues with a screenshot.
-  Don't leave the machine in a half-configured state without explaining
-  what happened.
+- If you can't resolve a failed step, explain what happened. Get the
+  user's approval before filing a public issue or sharing any logs. Remove
+  names, paths, project details and footage from anything shared.
 
 ## Already installed? Update instead
 
@@ -106,7 +105,7 @@ Check and report each of these before touching anything:
 ```
 uname -m                      # must be arm64 (Apple Silicon). Intel Macs are NOT supported.
 sw_vers -productVersion       # macOS 13+ recommended
-df -h ~                       # need ~6 GB free (3 GB model + deps)
+df -h ~                       # ~3 GB per model plus dependencies
 ls "/Applications/DaVinci Resolve/DaVinci Resolve.app"   # Resolve must be installed
 xcode-select -p               # command line tools (needed for git/brew)
 ```
@@ -141,14 +140,13 @@ as you type."* After install, make brew available in the current shell:
 eval "$(/opt/homebrew/bin/brew shellenv)"
 ```
 
-Then Python:
+Use Python 3.12 with the matching Tk package. Run these commands in the same shell as setup.
 
+```sh
+brew install python@3.12 python-tk@3.12 ffmpeg
+export PATH="$(brew --prefix python@3.12)/libexec/bin:$PATH"
+python3 --version
 ```
-python3 --version    # need 3.10+
-```
-
-If too old or missing: `brew install python@3.12` and use
-`PATH="/opt/homebrew/opt/python@3.12/libexec/bin:$PATH"` for the rest.
 
 ## Phase 2 - Get the code
 
@@ -169,9 +167,9 @@ cd ~/Tools/resolve-whisper && ./setup.sh
 
 This creates a Python environment, installs dependencies (mlx-whisper,
 silero-vad, ffmpeg via brew if missing), copies the menu entries into
-Resolve, and downloads the ~3 GB AI model. Takes 5-15 minutes depending on
-wifi. Narrate progress to the user so they know it's working, and read the
-output yourself - every section should end in OK.
+Resolve, and prepares the configured model (KB-Whisper for Swedish by
+default). Check for "Model ready" and any fallback warnings. Auto and
+other languages use a separate download, about 3 GB, on first use.
 
 # Shared steps (Mac and Windows)
 
@@ -236,11 +234,11 @@ Every row must say **PASS**. Common failures:
    - **LAB37 Custom** - a settings window opens first (language, caption
      style, line length, ALL CAPS). Best choice when the user's content
      doesn't match the presets; it remembers their choices.
-3. A small progress window appears. First run takes a couple of minutes
-   (model loads into memory); after that ~5 seconds per minute of audio.
-4. When it finishes, if the timeline had **no subtitle track**, the captions
-   are **placed on a new subtitle track automatically** - the user is done.
-5. If the timeline **already had subtitle tracks** (or placement failed),
+3. A small progress window appears. If the selected model is missing,
+   the first run downloads it before transcription.
+4. When it finishes, if the timeline had **no subtitle items**, the captions
+   are **placed on a subtitle track automatically** - the user is done.
+5. If the timeline **already had subtitle items** (or placement failed),
    the SRT is in the **Media Pool** instead: have the user right-click it
    there and choose **Insert Selected Subtitles to Timeline**.
 6. **IMPORTANT: never drag SRT files from Finder/Explorer onto the timeline.**
@@ -264,7 +262,7 @@ Run everything in **PowerShell** yourself.
 ```powershell
 [Environment]::Is64BitOperatingSystem            # must be True
 (Get-CimInstance Win32_OperatingSystem).Caption  # Windows 10/11
-Get-PSDrive C | Select-Object Free               # need ~6 GB free
+Get-PSDrive C | Select-Object Free               # ~6 GB for both models, plus dependencies
 Test-Path "C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe"  # Resolve installed?
 python --version                                 # or: py --version
 nvidia-smi                                        # works -> GPU (CUDA) mode; missing -> CPU mode
@@ -300,9 +298,9 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 
 This creates the Python environment, installs faster-whisper (plus the CUDA
 PyTorch build if an NVIDIA GPU is present), copies the menu entries into
-Resolve, and downloads the ~3 GB model. Narrate progress; every section
-should end in OK. If ffmpeg was just installed via winget, open a fresh
-PowerShell so it's on PATH before continuing.
+Resolve, and prepares both models by default (about 6 GB total).
+Check for a download error before continuing. If winget installed ffmpeg,
+open a fresh PowerShell so it is on PATH.
 
 ## Phase 3 (Windows) - none
 
@@ -326,7 +324,7 @@ There's no separate step 3; once setup.ps1 finishes cleanly, go to **Phase 4**
 | Resolve crashes on SRT drag | known Resolve 21.0.2 bug - use Media Pool right-click route, never drag |
 | "'Audio Only' preset not found" | run LAB37 Check (creates it); on Resolve 21 it's built in |
 | Wrong language in captions | use the LAB37 Auto preset, or tell the user to always pick the preset matching the content language |
-| Windows: transcription slow / not using the GPU | check the run log for "Loading model ... on cuda"; if it says "CUDA init failed" it fell back to CPU. Re-run `.\setup.ps1` on a machine with an NVIDIA GPU (it installs the CUDA PyTorch build); a cuDNN mismatch is the usual cause |
+| Windows: transcription slow / not using the GPU | check the run log for "Loading model ... on cuda". A later "on cpu" line indicates fallback. Re-run `.\setup.ps1` on a machine with an NVIDIA GPU (it installs the CUDA PyTorch build); a cuDNN mismatch is the usual cause |
 
 ## Notes
 

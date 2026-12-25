@@ -3,46 +3,82 @@
 [![tests](https://github.com/delarc0/resolve-whisper/actions/workflows/tests.yml/badge.svg)](https://github.com/delarc0/resolve-whisper/actions/workflows/tests.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-AI-powered captions for DaVinci Resolve Studio. Runs locally on your GPU. No cloud, no subscription, no waiting.
+Generate editable subtitles in **DaVinci Resolve Studio** on Apple Silicon
+or Windows. Choose a preset in Workspace > Scripts to caption the marked
+range. You also get an SRT file. Audio stays on your computer.
 
-Pick a preset in Resolve's Scripts menu; the captions land on the timeline.
+**Swedish** uses [KB-Whisper](https://huggingface.co/KBLab/kb-whisper-large)
+with Reels and Podcast. **Auto** detects the language using Whisper large-v3.
+On [100 recordings of people reading Swedish aloud](benchmarks/README.md),
+the Mac version made **25 word errors with KB-Whisper** and **101 with
+large-v3** across 1,030 reference words. [Run the comparison](benchmarks/README.md#run-it-on-apple-silicon).
 
-![The progress window during a run](docs/progress.png)
+### One recording, two presets
 
-Built by LAB37 // lab37.io
+| [Podcast SRT](examples/podcast.srt) | [Reels SRT](examples/reels.srt) |
+| --- | --- |
+| SKA DU MED PÅ MIDDAG IKVÄLL<br>ELLER HAR DU ANDRA PLANER? | SKA DU MED<br>PÅ MIDDAG IKVÄLL<br>ELLER HAR DU<br>ANDRA<br>PLANER |
 
----
+[Download the 6.48-second recording](examples/swedish.flac?raw=true)
+from [Klang Dialects](https://huggingface.co/datasets/KlangAI/klang-dialects)
+by Klang, 2026 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+You can [try it without opening Resolve](#try-a-file-without-resolve).
 
-## Install (one time)
+## Install
 
-### With an AI assistant (recommended for non-technical users)
-
-If you have Claude (or another AI assistant that can run commands on your
-computer), paste this and let it do the work:
-
-> Please install the LAB37 Resolve Whisper caption tool on this computer.
-> Clone https://github.com/delarc0/resolve-whisper and follow the runbook in
-> AGENT_INSTALL.md exactly. I'm not technical, so do everything you can
-> yourself and guide me in simple steps when you need me.
+Keep the cloned folder in place. Resolve runs the scripts from there.
+For help from an AI assistant, see the [assisted install guide](AGENT_INSTALL.md).
 
 ### Mac (Apple Silicon)
-1. Make sure Python 3 is installed (`brew install python` if not)
-2. Open Terminal in this folder and run: `./setup.sh`
-3. Wait for it to finish (downloads a ~3 GB AI model on first run)
+
+Run these commands in Terminal with Git and [Homebrew](https://brew.sh/) installed.
+
+```sh
+brew install python@3.12 python-tk@3.12 ffmpeg
+git clone https://github.com/delarc0/resolve-whisper.git
+cd resolve-whisper
+PATH="$(brew --prefix python@3.12)/libexec/bin:$PATH" ./setup.sh
+```
+
+Setup prepares the configured model, Swedish by default. The first use of
+Auto or another language downloads a second model. Allow about 3 GB per
+model plus dependencies.
 
 ### Windows (10/11)
-1. Install Python 3.10+ from python.org (tick "Add python.exe to PATH")
-2. Open PowerShell in this folder and run:
-   `powershell -ExecutionPolicy Bypass -File .\setup.ps1`
-3. Wait for it to finish (downloads a ~3 GB AI model on first run)
 
-Windows runs the faster-whisper backend. If you have an **NVIDIA GPU** it uses
-CUDA automatically (setup installs the CUDA PyTorch build, which supplies the
-cuBLAS/cuDNN libraries); machines without an NVIDIA GPU run on CPU (slower on
-long timelines). Setup installs everything and adds the scripts to Resolve
-automatically on both platforms.
+Install Git and [Python 3.12](https://www.python.org/downloads/windows/)
+with **Add python.exe to PATH** selected. Run these commands in PowerShell.
 
----
+```powershell
+git clone https://github.com/delarc0/resolve-whisper.git
+cd resolve-whisper
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
+Windows setup prepares both models by default (about 6 GB total). It
+installs CUDA PyTorch when it detects an NVIDIA GPU. The Windows backend
+also runs on CPU.
+
+### Connect Resolve Studio
+
+In **Preferences > System > General**, set **External scripting using** to
+**Local**. Save and restart Resolve. Open a project and timeline, then run
+**Workspace > Scripts > LAB37 Check**.
+
+### Try a file without Resolve
+
+After setup, run the command for your platform in the repository folder.
+It creates `swedish.srt` next to the example audio.
+
+```sh
+# Mac
+.venv/bin/python caption.py --file examples/swedish.flac --language sv
+```
+
+```powershell
+# Windows
+.\.venv\Scripts\python.exe caption.py --file examples/swedish.flac --language sv
+```
 
 ## Use
 
@@ -58,12 +94,14 @@ automatically on both platforms.
      ALL CAPS, and punctuation. Choices are remembered, so after dialing it
      in once for your content it's Enter-and-go.
    - **LAB37 Check** - health check, run after install or a Resolve update
-4. Wait for the progress window to finish. If the timeline has no subtitle
-   track yet, the captions are **placed on a new subtitle track
-   automatically** - you're done.
-5. If the timeline already has subtitle tracks (e.g. you're re-generating),
-   the SRT lands in the Media Pool instead: right-click it there >
-   **Insert Selected Subtitles to Timeline**.
+4. If the timeline has no subtitle items, the tool places the captions
+   automatically. It can reuse an empty subtitle track.
+5. If there are already subtitles, the tool leaves those edits in place.
+   Right-click the new SRT in the Media Pool and choose **Insert Selected
+   Subtitles to Timeline**. If it isn't visible, use **File > Import >
+   Subtitle** and select the SRT from the output folder.
+
+![The progress window during a run](docs/progress.png)
 
 Never drag SRT files from Finder onto the timeline - Resolve 21.0.2 has a
 crash bug in its drag handler (worst on collaboration projects with locked
@@ -84,7 +122,7 @@ for you. Style each timeline **once** and it sticks:
 ALL CAPS is handled by the tool itself (`"uppercase": true` in the config,
 on by default) since Resolve has no caps transform.
 
-Each run writes a new file named `<timeline> YYYYMMDD-HHMMSS.srt` so Resolve
+Each Resolve run writes a new file named `<timeline> YYYYMMDD-HHMMSS.srt` so Resolve
 never re-imports a stale cached version. The tool's own files older than 30
 days are cleaned up automatically (set `keep_srt_days` to 0 in the config to
 disable); other SRT files in the folder are never touched.
@@ -115,21 +153,19 @@ After running once, a `caption_config.json` file appears in the install folder. 
 Most people won't need to change anything. A setting with an invalid value is
 ignored (with a warning in the log) rather than crashing the run.
 
-### Swedish accuracy: KB-Whisper
+### Swedish model selection
 
-For Swedish, the tool uses **KB-Whisper** ([KBLab](https://huggingface.co/KBLab/kb-whisper-large),
-the National Library of Sweden), a large-v3 fine-tune trained on ~50,000 hours
-of Swedish that reports roughly **47% lower word error rate** than stock
-large-v3 on Swedish benchmarks. It kicks in only when the language is
-explicitly Swedish (the Reels and Podcast presets, or `language: "sv"`);
-auto-detect and other languages stay on large-v3, which is better for them.
+Choose **Svenska** in Custom, use Reels or Podcast, or pass `--language sv`.
+Windows loads [KBLab's CTranslate2 weights](https://huggingface.co/KBLab/kb-whisper-large).
+Apple Silicon loads a [pinned community MLX conversion](https://huggingface.co/Tibber-se/kb-whisper-large-mlx/tree/d960479e1e3f43bd8470a7856ac40808e29d1f06).
+The first download requires internet access. Check the run log to see
+which model loaded.
 
-Status by platform:
-- **Windows:** active. KBLab publishes CTranslate2 weights, which the Windows
-  backend loads directly.
-- **Mac:** falls back to large-v3 for now. There is no official MLX build of
-  KB-Whisper yet, so Swedish on Mac uses the stock model until one is
-  converted. Transcription still works; it just doesn't get the accuracy bump.
+On Mac, `kb_whisper_mlx_path` can point to your own conversion. The tool
+also detects an existing conversion in
+`~/.cache/lab37-whisper/kb-whisper-large-mlx`. If KB-Whisper fails to load,
+the tool tries stock large-v3. Set `"use_kb_whisper": false` to always use
+large-v3. Auto and other languages always use large-v3.
 
 ### Where captions land
 
@@ -183,7 +219,7 @@ Re-run `./setup.sh`. It copies the scripts to Resolve's scripts folder.
 Re-run setup. The virtual environment may not have been created.
 
 **Transcription takes forever**
-First run is slower because it loads the AI model into memory. After that, expect roughly 5 seconds per minute of audio.
+Check the run log for a model download or CPU fallback. Speed depends on the hardware and how much speech the recording contains.
 
 **Captions are in the wrong language**
 Use the **LAB37 Auto** preset (auto-detects), or set `"language"` in `caption_config.json` for `--file` mode.
@@ -227,26 +263,23 @@ You can also use it outside of Resolve to caption any audio/video file:
 .venv/bin/python caption.py --file clip.mov --language auto
 ```
 
-SRT file appears next to the source file.
+File mode defaults to Swedish on a fresh install. The SRT appears next to the source file. Use `--output new-name.srt` to keep an existing SRT with the same name.
 
 ---
 
 ## Requirements
 
-- DaVinci Resolve Studio 18+ (scripting API is Studio only; Resolve 21 supported)
+- DaVinci Resolve Studio 18+ for the timeline workflow. File mode runs independently.
 - Python 3.10+
 - Mac (Apple Silicon, mlx backend) or Windows 10/11 (faster-whisper backend;
   NVIDIA GPU used automatically via CUDA, else CPU)
-- ~3 GB disk space (AI model + dependencies; more on Windows GPU for the CUDA
-  PyTorch build)
+- About 3 GB per model, plus Python dependencies and optional CUDA libraries
 
 ---
 
-## Status
+## Support
 
-Stable and feature-complete for what it does: it is fixed when something
-breaks, and there is no roadmap or support commitment. Issues and pull
-requests are welcome; answers are best-effort. See
+Issues and pull requests are welcome. Support is best-effort. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for what to include in a report (the
 health check output and your Resolve version answer most of them) and how to
 run the tests.
@@ -256,7 +289,8 @@ run the tests.
 ## License
 
 MIT - see [LICENSE](LICENSE). The Whisper models and DaVinci Resolve
-itself carry their own separate licenses.
+itself carry their own separate licenses. The example audio and transcripts
+are [attributed separately](benchmarks/README.md).
 
 Bugs and questions: https://github.com/delarc0/resolve-whisper/issues
 

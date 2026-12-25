@@ -101,9 +101,16 @@ if ($hasNvidia) {
 }
 & $venvPy -m pip install --quiet -r (Join-Path $AppDir "requirements.txt")
 
-& $venvPy -c "import faster_whisper" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "  ERROR: Dependencies failed to install."
+    Write-Host "  ERROR: Could not install requirements.txt."
+    exit 1
+}
+# Import alone passed with incompatible versions of PyAV. Decode the
+# bundled recording before touching Resolve or downloading any models.
+$sample = Join-Path $AppDir "examples\swedish.flac"
+& $venvPy -c "import sys; from faster_whisper.audio import decode_audio; assert len(decode_audio(sys.argv[1])) == 103680" $sample
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "  ERROR: faster-whisper could not decode the sample recording."
     exit 1
 }
 
@@ -139,13 +146,13 @@ Set-Content -Path (Join-Path $ResolveScripts "resolve_whisper_path.txt") -Value 
 $captionsDir = Join-Path ([Environment]::GetFolderPath("Desktop")) "Captions"
 New-Item -ItemType Directory -Force -Path $captionsDir | Out-Null
 
-Write-Host "  [4/4] Downloading AI model (first time only, ~3 GB)..."
+Write-Host "  [4/4] Preparing models (~3 GB each, up to 6 GB)..."
 # Pre-fetch the model the shipped presets actually use. The Swedish presets
 # route to KB-Whisper, so fetching only large-v3 left a second ~3 GB download
 # to happen mid-run, after the timeline audio had already been rendered.
 $dl = @"
 import sys
-sys.path.insert(0, r'$AppDir')
+sys.path.insert(0, sys.argv[1])
 from faster_whisper import WhisperModel
 import config
 names = {config.MODEL_SIZE}
@@ -155,7 +162,7 @@ for n in sorted(names):
     print('  downloading', n)
     WhisperModel(n, device='cpu', compute_type='int8')
 "@
-& $venvPy -c $dl 2>$null
+& $venvPy -c $dl $AppDir
 if ($LASTEXITCODE -eq 0) { Write-Host "         Model ready." } else { Write-Host "         Model will download on first use instead." }
 
 $build = (& $venvPy (Join-Path $AppDir "version.py") 2>$null)

@@ -66,9 +66,9 @@ assisting non-technical users. Human-facing instructions live in README.md.
   screenshots; Aqua renders wrong silently
 - `config.py` - defaults, `caption_config.json` generation, per-key type
   validation (a bad value used to crash AFTER the render), and
-  `model_for_language()`: Swedish routes to KB-Whisper (KBLab, ~47% lower
-  WER on Swedish), everything else to large-v3. Mac has no MLX build of
-  KB-Whisper yet and falls back automatically
+  `model_for_language()`: explicit Swedish uses KB-Whisper. On Mac an
+  existing local conversion takes priority over the pinned MLX snapshot.
+  Auto and other languages stay on multilingual large-v3.
 
 Cross-platform via one codebase (see the isolation note up top). Windows
 install is `setup.ps1`; Mac is `setup.sh`. The OLD Windows path
@@ -104,6 +104,10 @@ site explain why. Summary so they aren't "simplified" away:
   space (not nothing) and protects decimals - "3,5 miljoner" must not become
   "35 miljoner". Line overflow is never truncated; losing a word is worse
   than an extra line.
+- **Mac timing**: both large-v3 models need their published alignment
+  heads applied to the MLX model cache. The default head selection loses
+  speech in long windows. Slice each speech range separately and restore
+  its sample offset. mlx-whisper 0.4.3 ignores later clip starts in a list.
 - **Timing is normalised at the WORD level** before chunking, and the
   zero-duration guard compares MILLISECONDS (the SRT's resolution).
 - **SRT cleanup only sweeps the tool's own default folder**, and logs every

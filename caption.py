@@ -432,7 +432,7 @@ def _apply_cli_overrides(args):
     from config import cfg
     if args.language:
         cfg["language"] = (None if args.language.lower() in ("auto", "none")
-                           else args.language)
+                           else args.language.lower())
     if args.max_words is not None:
         cfg["max_words_per_caption"] = args.max_words
     if args.max_chars is not None:
@@ -691,7 +691,7 @@ def run_resolve_mode(args):
                 # place onto a track the user isn't looking at.
                 if existing_sub_tracks == 0:
                     _safe(timeline.AddTrack, "subtitle")
-                _safe(media_pool.AppendToTimeline, list(pool_items))
+                _safe(media_pool.AppendToTimeline, list(pool_items or []))
                 placed = _subtitle_item_count()
                 auto_placed = placed > 0
                 if auto_placed:
@@ -870,7 +870,7 @@ Examples:
     )
     parser.add_argument(
         "--language", "-l",
-        help="Language code (e.g., 'sv', 'en'). Default: auto-detect",
+        help="Language code (sv, en) or auto. Default from config (sv on first run).",
     )
     parser.add_argument(
         "--fps",

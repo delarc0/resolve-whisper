@@ -10,8 +10,8 @@ labels: bug
 
 ## Health check output
 
-<!-- Run this and paste the whole thing. It prints the build id, which says
-     exactly which code you are running:
+<!-- Remove names, private paths and project details from logs before posting.
+     Include the build id from the check output.
 
      Mac:     ./.venv/bin/python caption.py --check
      Windows: .\.venv\Scripts\python.exe caption.py --check          -->

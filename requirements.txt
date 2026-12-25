@@ -10,5 +10,7 @@
 #   pip install torch --index-url https://download.pytorch.org/whl/cu121
 #   pip install -r requirements.txt
 
-faster-whisper>=1.0.0
+faster-whisper>=1.2.1
+# faster-whisper calls av.open(metadata_errors=...), removed in PyAV 19.
+av>=11,<19
 numpy

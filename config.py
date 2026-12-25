@@ -15,8 +15,7 @@ DEFAULT_CONFIG = {
     # Use KB-Whisper (KBLab Swedish fine-tune, ~47% lower WER on Swedish) when
     # the language is explicitly "sv". Auto/other languages always use large-v3.
     "use_kb_whisper": True,
-    # Path to a converted KB-Whisper MLX model (Mac). null = the default
-    # ~/.cache/lab37-whisper/kb-whisper-large-mlx if it exists.
+    # Optional Mac override. Prefer a local conversion, then the pinned MLX build.
     "kb_whisper_mlx_path": None,
     "beam_size": 10,            # Windows/faster-whisper only; mlx (Mac) decodes greedily
     "initial_prompt": None,     # Context hint, e.g. "Intervju om ledarskap och projektledning."
@@ -151,6 +150,7 @@ def load_config() -> dict:
 cfg = load_config()
 
 # Model constants
+COMPUTE_TYPE: str | None
 if IS_MAC:
     MODEL_SIZE = "mlx-community/whisper-large-v3-mlx"
     DEVICE = "mlx"
@@ -172,46 +172,31 @@ else:
         log.warning("CUDA not available - using CPU mode (slower transcription)")
 
 # --- Swedish: KB-Whisper (KBLab, National Library of Sweden) ---
-# A large-v3 fine-tune on ~50k h Swedish, ~47% lower WER on Swedish than
-# openai large-v3. Used ONLY when the language is explicitly Swedish; auto
-# and other languages stay on large-v3 (KB-Whisper is Swedish-specialized
-# and degrades other languages).
-#
-# Windows/Linux (faster-whisper) load the CTranslate2 weights straight from
-# the repo. Mac (mlx) has no official MLX build, so KB_WHISPER_MLX names our
-# conversion; if it's blank or fails to load, Swedish falls back to large-v3
-# (config below stays valid, just without the accuracy bump).
+# KBLab publishes CTranslate2 weights directly. On Apple Silicon use the
+# community conversion of the same model, pinned to the tested snapshot.
 KB_WHISPER_CT2 = "KBLab/kb-whisper-large"
-
-# Mac: KBLab publishes no MLX build, so the model has to be converted once
-# (tools/convert_kb_whisper_mlx.sh). Auto-detected here so the conversion
-# activates with no code edit; overridable with "kb_whisper_mlx_path" in
-# caption_config.json for a shared/network copy.
+KB_WHISPER_MLX = "Tibber-se/kb-whisper-large-mlx"
+KB_WHISPER_MLX_REVISION = "d960479e1e3f43bd8470a7856ac40808e29d1f06"
 KB_WHISPER_MLX_DEFAULT = os.path.expanduser(
     "~/.cache/lab37-whisper/kb-whisper-large-mlx")
 
 
 def _kb_whisper_mlx() -> str:
-    path = cfg.get("kb_whisper_mlx_path") or KB_WHISPER_MLX_DEFAULT
-    path = os.path.expanduser(str(path))
-    # A directory alone isn't enough: a half-finished conversion would make
-    # every Swedish run fail instead of falling back.
-    if os.path.isdir(path) and (
-        os.path.exists(os.path.join(path, "weights.safetensors"))
-        or os.path.exists(os.path.join(path, "weights.npz"))
+    override = cfg.get("kb_whisper_mlx_path")
+    path = os.path.expanduser(override or KB_WHISPER_MLX_DEFAULT)
+    if os.path.isfile(os.path.join(path, "config.json")) and any(
+        os.path.isfile(os.path.join(path, name))
+        for name in ("weights.safetensors", "weights.npz")
     ):
         return path
-    return ""
+    if override:
+        log.warning("Incomplete kb_whisper_mlx_path. Using stock large-v3.")
+        return MODEL_SIZE
+    return KB_WHISPER_MLX
 
 
 def model_for_language(lang):
-    """Transcription model id for a language code (None/'' = auto-detect).
-
-    Returns the Swedish KB-Whisper model when the user asserted Swedish and
-    the knob is on, else the default large-v3 model for this platform.
-    """
-    if lang and str(lang).lower() == "sv" and cfg.get("use_kb_whisper", True):
-        kb = _kb_whisper_mlx() if IS_MAC else KB_WHISPER_CT2
-        if kb:
-            return kb
+    """Only explicit Swedish uses KB-Whisper. Auto needs a multilingual model."""
+    if str(lang).lower() == "sv" and cfg.get("use_kb_whisper", True):
+        return _kb_whisper_mlx() if IS_MAC else KB_WHISPER_CT2
     return MODEL_SIZE
