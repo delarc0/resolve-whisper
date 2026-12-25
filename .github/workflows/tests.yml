@@ -55,7 +55,7 @@ jobs:
         shell: powershell
         run: .\setup.ps1 -SkipModelDownload
       - name: Test Windows updates, rendering and word handling
-        run: .\.venv\Scripts\python.exe -W error::ResourceWarning -m unittest tests.test_update tests.test_render_audio tests.test_transcription tests.test_safe_outputs -v
+        run: .\.venv\Scripts\python.exe -W error::ResourceWarning -m unittest tests.test_alignment tests.test_update tests.test_render_audio tests.test_transcription tests.test_safe_outputs -v
 
   lint:
     runs-on: ubuntu-latest

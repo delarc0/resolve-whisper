@@ -4,7 +4,7 @@ Markera ett avsnitt på tidslinjen och välj hur du vill dela upp texten. Du få
 
 [**Lyssna på exemplet**](https://delarc0.github.io/resolve-whisper/sv/) · [Installera på Mac](README.md#mac-apple-silicon) · [Installera på Windows](README.md#windows-1011) · [English](README.md)
 
-[![Stockholm i solnedgången med samma replik uppdelad i två respektive fem undertexter](docs/timeline.png)](https://delarc0.github.io/resolve-whisper/sv/)
+[![Stockholm i solnedgången med samma replik uppdelad i två respektive fyra undertexter](docs/timeline.png)](https://delarc0.github.io/resolve-whisper/sv/)
 
 ## Texta på svenska
 
@@ -16,7 +16,9 @@ Markera ett avsnitt på tidslinjen och välj hur du vill dela upp texten. Du få
 
 Finns det redan undertexter på tidslinjen lämnar skriptet dem orörda. Högerklicka då på SRT-filen i **Media Pool** och välj **Insert Selected Subtitles to Timeline**.
 
-Kontrollera tajmningen före export. I [Reels-exemplet](https://delarc0.github.io/resolve-whisper/sv/?preset=reels) syns ordet ”andra” bara i 177 millisekunder. Dra i kanterna på textklippet för att ändra tiden.
+När du väljer svenska jämför VoxRex orden med ljudet på din dator. Modellen hämtas en gång (317 MB). Om den saknas används tiderna från Whisper. Sätt `"align_swedish": false` i `caption_config.json` för att hoppa över steget.
+
+Kontrollera tajmningen före export. I [Reels-exemplet](https://delarc0.github.io/resolve-whisper/sv/?preset=reels) visas ”ANDRA PLANER” tillsammans i en sekund. Vid snabbt tal kan vissa texter fortfarande bli korta. Dra i kanterna på textklippet för att ändra tiden.
 
 [Hämta Podcast som SRT](examples/podcast.srt) · [Hämta Reels som SRT](examples/reels.srt) · [Hämta filmen](https://delarc0.github.io/resolve-whisper/resolve-whisper.mp4)
 

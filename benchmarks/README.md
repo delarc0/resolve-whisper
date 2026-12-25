@@ -28,11 +28,29 @@ deletions across clips and divides by the total reference word count.
 Numbers stay as written. The score covers wording only. It doesn't measure
 caption timing, punctuation or line breaks.
 
+## Caption timing
+
+On those same 100 recordings at 24 fps, the [December release](https://github.com/delarc0/resolve-whisper/releases/tag/v2026.12.25)
+produced 91 Reels cues under 250 ms out of 666. With Swedish alignment
+and the revised grouping, none of 533 cues were that short. The script
+below prints the count for the checkout you run. This checks display time.
+It cannot tell you whether the text appears at the right moment.
+
+For a separate start-time check, we aligned the reference words to the
+audio with torchaudio MMS_FA. We kept the 86 recordings where the recognized
+words matched the reference, so the same 871 words could be compared.
+The median absolute difference between the word starts and MMS estimates
+fell from 140 ms to 12 ms. The 90th percentile fell from 280 ms to 32 ms.
+MMS estimates are machine-generated, and we used these clips during
+development. This is a regression check on read speech. Fast conversations
+and overlapping speakers still need review.
+
 ## Run it on Apple Silicon
 
 From the repository root after [Mac setup](../README.md#mac-apple-silicon),
 run the following commands. The data download is about 124 MB. Each model
-uses about 3 GB. The extra packages are only needed for this comparison.
+uses about 3 GB. Swedish timing uses one additional 317 MB download.
+The extra packages are only needed for this comparison.
 
 ```sh
 .venv/bin/python -m pip install --upgrade pyarrow rapidfuzz
@@ -54,7 +72,7 @@ attributed under the same license.
 
 The player uses the first 3.84 seconds of the example FLAC, converted to
 mono PCM WAV, and the two exported SRT files. The share video plays that
-excerpt twice. The short Reels cues are unchanged. The audio and transcript
+excerpt twice with the exact cue boundaries from the example SRTs. The audio and transcript
 excerpts retain the Klang attribution and CC BY 4.0 license above.
 
 Run `python benchmarks/demo.py --check` from the repository root with

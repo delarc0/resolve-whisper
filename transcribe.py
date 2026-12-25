@@ -162,6 +162,10 @@ def _caption_segment(text, raw_words, language, offset=0.0, limit=float("inf")):
     return Segment(" ".join(w.text for w in words), words[0].start, words[-1].end, words)
 
 
+def _swedish_timing():
+    return cfg["align_swedish"] and (cfg["language"] or "").lower() == "sv"
+
+
 class Transcriber:
     def __init__(self):
         self._vad = None
@@ -277,6 +281,24 @@ class Transcriber:
             log.error(f"Transcription failed: {e}")
             raise TranscriptionError(str(e)) from e
 
+    @staticmethod
+    def _finish_timing(segments, audio, on_progress):
+        if segments and _swedish_timing():
+            try:
+                from alignment import align_swedish
+                if on_progress:
+                    on_progress(85)
+                align_swedish(segments, audio, on_progress)
+            except Exception as exc:
+                log.warning("Swedish alignment unavailable (%s). Keeping Whisper times.",
+                            type(exc).__name__)
+        if on_progress:
+            try:
+                on_progress(100)
+            except Exception:
+                pass
+        return segments
+
     def _transcribe_faster_whisper(self, audio_path: str, on_progress=None) -> list:
         kwargs = dict(
             beam_size=cfg["beam_size"],
@@ -285,11 +307,6 @@ class Transcriber:
             condition_on_previous_text=True,
             patience=2.0,
             hallucination_silence_threshold=2.0,
-            vad_filter=True,
-            vad_parameters=dict(
-                min_silence_duration_ms=500,
-                speech_pad_ms=400,
-            ),
         )
 
         # Optional: initial prompt for domain/style hints
@@ -298,7 +315,22 @@ class Transcriber:
 
         if self.model is None:
             raise TranscriptionError("faster-whisper model is unavailable")
-        raw_segments, info = self.model.transcribe(audio_path, **kwargs)
+        # Decode once, before the backend removes silence for VAD. Use
+        # the same source clock for recognition and alignment as on Mac.
+        from faster_whisper.audio import decode_audio
+        from faster_whisper.vad import get_speech_timestamps
+
+        audio = decode_audio(str(audio_path), sampling_rate=16000)
+        speech = get_speech_timestamps(audio, min_silence_duration_ms=1000, speech_pad_ms=400)
+        if not speech:
+            return self._finish_timing([], audio, on_progress)
+        # Feed separate source ranges instead of concatenating speech.
+        # On repeated takes the decoder can otherwise discard the second
+        # sentence as a duplicate even when it is seconds later.
+        kwargs["clip_timestamps"] = [
+            span[key] / 16000 for span in speech for key in ("start", "end")
+        ]
+        raw_segments, info = self.model.transcribe(audio, **kwargs)
 
         duration = info.duration if info else 0.0
 
@@ -307,11 +339,12 @@ class Transcriber:
 
         segments = []
         last_pct = -1
+        ceiling = 85 if _swedish_timing() else 99
         for seg in raw_segments:
             # Report progress based on segment position vs total duration
             if on_progress and duration > 0:
                 try:
-                    pct = min(int(seg.end / duration * 100), 99)
+                    pct = min(int(seg.end / duration * ceiling), ceiling)
                     if pct > last_pct:
                         last_pct = pct
                         on_progress(pct)
@@ -323,12 +356,7 @@ class Transcriber:
             if segment:
                 segments.append(segment)
 
-        try:
-            if on_progress:
-                on_progress(100)
-        except Exception:
-            pass
-        return segments
+        return self._finish_timing(segments, audio, on_progress)
 
     @staticmethod
     def _find_tool(name: str):
@@ -500,9 +528,4 @@ class Transcriber:
                 if segment:
                     segments.append(segment)
 
-        if on_progress:
-            try:
-                on_progress(100)
-            except Exception:
-                pass
-        return segments
+        return self._finish_timing(segments, audio, on_progress)

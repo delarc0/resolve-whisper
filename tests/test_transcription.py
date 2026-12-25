@@ -83,7 +83,10 @@ class ModelSelection(unittest.TestCase):
             yield result("partial")
             raise RuntimeError("Could not load cublas64_12.dll")
 
+        config.cfg["align_swedish"] = False
         backend = Mock()
+        backend.audio.decode_audio.return_value = np.ones(16000, dtype=np.float32)
+        backend.vad.get_speech_timestamps.return_value = [{"start": 0, "end": 16000}]
         gpu = Mock()
         gpu.transcribe.return_value = (gpu_segments(), None)
         cpu = Mock()
@@ -91,7 +94,8 @@ class ModelSelection(unittest.TestCase):
         backend.WhisperModel.side_effect = [gpu, cpu]
         with patch.multiple(config, IS_MAC=False, DEVICE="cuda", COMPUTE_TYPE="float16"), \
                 patch("platforminfo.add_cuda_dll_dir"), \
-                patch.dict(sys.modules, faster_whisper=backend):
+                patch.dict(sys.modules, {"faster_whisper": backend, "faster_whisper.audio": backend.audio,
+                                         "faster_whisper.vad": backend.vad}):
             engine = Transcriber()
             segments = engine.transcribe("speech.wav")
         self.assertEqual([seg.text for seg in segments], ["full"])

@@ -9,11 +9,11 @@ Generate editable subtitles and an SRT file from a marked range in **DaVinci Res
   <source media="(max-width: 680px) and (prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/delarc0/resolve-whisper/main/docs/timeline-mobile.png">
   <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/delarc0/resolve-whisper/main/docs/timeline.png">
   <source media="(max-width: 680px)" srcset="https://raw.githubusercontent.com/delarc0/resolve-whisper/main/docs/timeline-mobile.gif">
-  <img src="docs/timeline.gif" width="100%" alt="A Stockholm ferry at sunset. The same Swedish question appears in two long captions with Podcast and five short ones with Reels.">
+  <img src="docs/timeline.gif" width="100%" alt="A Stockholm ferry at sunset. The same Swedish question appears in two long captions with Podcast and four short ones with Reels.">
 </picture>
 </a>
 
-The same Swedish dinner invitation takes [two captions in Podcast](examples/podcast.srt) and [five in Reels](examples/reels.srt). The animation uses the subtitle timings and waveform from [this 6.48-second recording](examples/swedish.flac?raw=true) by [Klang](https://huggingface.co/datasets/KlangAI/klang-dialects) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+The same Swedish dinner invitation takes [two captions in Podcast](examples/podcast.srt) and [four in Reels](examples/reels.srt). The animation uses the subtitle timings and waveform from [this 6.48-second recording](examples/swedish.flac?raw=true) by [Klang](https://huggingface.co/datasets/KlangAI/klang-dialects) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 [Switch to Reels](https://delarc0.github.io/resolve-whisper/?preset=reels) · [Download the 10-second MP4](https://delarc0.github.io/resolve-whisper/resolve-whisper.mp4) · [Try your own file without Resolve](#try-a-file-without-resolve)
 
@@ -23,7 +23,7 @@ Use **Podcast** for full sentences in Swedish or **Reels** for one to three word
 
 On 100 recordings of people reading Swedish aloud, KB-Whisper made **25 word errors** and large-v3 made **101** across 1,030 reference words on Apple Silicon. [Reproduce the wording benchmark](benchmarks/README.md).
 
-**Check timing before export.** Some captions appear early. In the example, Reels shows “ANDRA” for just 177 ms. Use Podcast for longer phrases, or adjust the cue edges on the subtitle track.
+**Check timing before export.** In the [Reels example](https://delarc0.github.io/resolve-whisper/?preset=reels), “ANDRA PLANER” appears together for one second. Reels uses speech timing to choose breaks and keeps short words with their neighbours when possible. Fast speech can still produce short cues.
 
 ## Install
 
@@ -44,7 +44,7 @@ PATH="$(brew --prefix python@3.12)/libexec/bin:$PATH" ./setup.sh
 
 Setup prepares the configured model, Swedish by default. The first use of
 Auto or another language downloads a second model. Allow about 3 GB per
-model plus dependencies.
+model, plus 317 MB for Swedish timing and space for dependencies.
 
 ### Windows (10/11)
 
@@ -57,7 +57,7 @@ cd resolve-whisper
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-Windows setup prepares both models by default (about 6 GB total). It
+Windows setup prepares both Whisper models and the Swedish timing model (about 6.3 GB total). It
 installs CUDA PyTorch when it detects an NVIDIA GPU. The Windows backend
 also runs on CPU.
 
@@ -148,16 +148,17 @@ After running once, a `caption_config.json` file appears in the install folder. 
 | `min_word_probability` | `0.0` | Drop words below this Whisper confidence (0 = off). Try `0.3` on noisy footage if junk words appear. |
 | `max_chars_per_line` | `42` | Characters per subtitle line |
 | `max_lines` | `1` | Lines per subtitle block |
-| `min_duration_s` | `1.0` | Shortest a subtitle stays on screen (seconds) |
+| `min_duration_s` | `1.0` | Target minimum in seconds, limited by the next cue |
 | `max_duration_s` | `7.0` | Longest a subtitle stays on screen (seconds) |
-| `max_words_per_caption` | `0` | `0` = fill lines normally. `1-5` = karaoke-style word chunks (what Reels uses) |
+| `max_words_per_caption` | `0` | `0` = fill lines normally. `1-5` = maximum words per cue. The whole cue appears at once |
 | `keep_srt_days` | `0` | Set a positive number to delete timestamped SRTs older than this many days in the default Captions folder. Leave it at zero to keep all files. |
 | `uppercase` | `true` | ALL CAPS caption text (Resolve has no caps transform) |
 | `use_kb_whisper` | `true` | Use KB-Whisper for Swedish (see below). Set `false` to force stock large-v3 |
+| `align_swedish` | `true` | Match Swedish words to the source recording. Set to `false` to skip the extra model and use Whisper times |
 | `initial_prompt` | `null` | Context hint for Whisper, e.g. names/jargon in the video |
 | `output_dir` | `null` | Where SRTs are saved. `null` = `~/Desktop/Captions` (Resolve mode) |
 | `beam_size` | `10` | Windows only; the Mac backend decodes greedily |
-| `gap_frames` | `2` | Gap between consecutive subtitles, in frames |
+| `gap_frames` | `2` | Preferred gap in frames. Reels uses pauses and allows adjacent cues in continuous speech |
 
 Most people won't need to change anything. A setting with an invalid value is
 ignored (with a warning in the log) rather than crashing the run.
@@ -175,6 +176,12 @@ also detects an existing conversion in
 `~/.cache/lab37-whisper/kb-whisper-large-mlx`. If KB-Whisper fails to load,
 the tool tries stock large-v3. Set `"use_kb_whisper": false` to always use
 large-v3. Auto and other languages always use large-v3.
+
+### Swedish timing
+
+With Swedish selected, a local [VoxRex model](https://huggingface.co/FredrikKarlssonSpeech/wav2vec2-large-voxrex-swedish-onnx/tree/f71aa92d5cebc58399b2fcd612847ac9f295f5d6) checks the recognized words against the recording. The 317 MB download is cached and verified before loading. The timing pass leaves the text alone. If the model is unavailable, the run log reports the fallback to Whisper times. Auto and other languages skip this pass.
+
+Reels avoids breaks that would leave less than a quarter second to read a cue. If the words cannot fit together, it can move a boundary by up to 80 ms. A one-word limit keeps the word starts. Review rapid exchanges and names in the timeline before export.
 
 ### Where captions land
 
@@ -294,7 +301,7 @@ the chosen SRT.
 - Python 3.11 through 3.14 (64-bit)
 - Mac (Apple Silicon, mlx backend) or Windows 10/11 (faster-whisper backend;
   NVIDIA GPU used automatically via CUDA, else CPU)
-- About 3 GB per model, plus Python dependencies and optional CUDA libraries
+- About 3 GB per Whisper model, 317 MB for Swedish timing, plus Python dependencies and optional CUDA libraries
 
 ## Support
 

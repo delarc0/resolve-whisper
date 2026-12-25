@@ -132,7 +132,7 @@ New-Item -ItemType Directory -Force -Path $captionsDir | Out-Null
 if ($SkipModelDownload) {
     Write-Host "  [4/4] Models will download on first use."
 } else {
-    Write-Host "  [4/4] Preparing models (~3 GB each, up to 6 GB)..."
+    Write-Host "  [4/4] Preparing models (~3 GB each, plus 317 MB for Swedish timing)..."
 # Pre-fetch the model the shipped presets actually use. The Swedish presets
 # route to KB-Whisper, so fetching only large-v3 left a second ~3 GB download
 # to happen mid-run, after the timeline audio had already been rendered.
@@ -147,6 +147,9 @@ if config.cfg.get('use_kb_whisper', True):
 for n in sorted(names):
     print('  downloading', n)
     WhisperModel(n, device='cpu', compute_type='int8')
+if config.cfg['align_swedish']:
+    from alignment import prepare_model
+    prepare_model()
 "@
 & $venvPy -c $dl $AppDir
 if ($LASTEXITCODE -eq 0) { Write-Host "         Model ready." } else { Write-Host "         Model will download on first use instead." }

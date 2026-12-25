@@ -82,8 +82,7 @@ def _split_into_lines(text: str, max_chars: int) -> list:
     return lines
 
 
-_SOLO_DURATION = 0.45   # word held this long = emphasized -> own caption
-_SOLO_PAUSE = 0.25      # silence this long on both sides = isolated -> own caption
+_SOLO_DURATION = 0.45   # prefer a solo cue for a held word
 
 
 class _TimedWord:
@@ -219,47 +218,17 @@ def _join_words(texts) -> str:
     return out
 
 
-def _mark_emphasized(words: list) -> list:
-    """Return a list[bool] of which words deserve solo captions.
-
-    A word is "emphasized" when:
-      - it lasts >= _SOLO_DURATION seconds (held / drawn out by the speaker)
-      - OR it has >= _SOLO_PAUSE silence on both sides (isolated)
-    """
-    n = len(words)
-    flags = [False] * n
-    for i, w in enumerate(words):
-        duration = w.end - w.start
-        if duration >= _SOLO_DURATION:
-            flags[i] = True
-            continue
-        pause_before = w.start - words[i - 1].end if i > 0 else _SOLO_PAUSE
-        pause_after = words[i + 1].start - w.end if i < n - 1 else _SOLO_PAUSE
-        if pause_before >= _SOLO_PAUSE and pause_after >= _SOLO_PAUSE:
-            flags[i] = True
-    return flags
-
-
-# --- Balanced chunking (plain-SRT mode: Auto/Podcast, max_words == 0) -------
-#
-# The greedy chunker breaks the moment a rule fires, which structurally
-# produces a packed caption followed by a short orphan at the end of a
-# sentence ("...full 42-char line" + "och nämns ofta"). Plain mode instead
-# splits the words at hard boundaries (sentence punctuation, real silence)
-# and then picks break points inside each stretch by minimizing a cost over
-# all feasible partitions:
-#   - captions should be evenly filled (squared slack vs capacity)
-#   - breaking after a connector word costs extra
-#   - breaking on a pause or after soft punctuation is rewarded
-# Char/line/duration limits stay hard constraints.
-
+# Both modes use the same search over legal breaks. Podcast balances line
+# lengths. Reels favours short groups but can move a break back a word to
+# avoid flashing an orphan before the next phrase.
+_SHORT_CUE = 0.250
 _STRETCH_PAUSE = 0.6          # silence >= this always separates captions
 _CONNECTOR_PENALTY = 1000.0   # breaking after "och"/"i"/"att"/...
 _SOFT_PUNCT_BONUS = 300.0     # breaking after , ; :
 _PAUSE_BONUS_MAX = 600.0      # breaking on a pause, scaled up to _STRETCH_PAUSE
 
 
-def _split_stretches(words: list) -> list:
+def _split_stretches(words: list, reels: bool) -> list:
     """Split words at hard boundaries: sentence punctuation or real silence."""
     stretches = []
     current = []
@@ -271,7 +240,9 @@ def _split_stretches(words: list) -> list:
             and text.lower() not in _ABBREVIATIONS
         )
         pause = words[i + 1].start - w.end if i + 1 < len(words) else 0.0
-        if hard_punct or pause >= _STRETCH_PAUSE:
+        breath = (reels and pause > 0.18
+                  and _strip_trailing_punct(text.lower()) not in _NOBREAK_TRAILING)
+        if hard_punct or pause >= _STRETCH_PAUSE or breath:
             stretches.append(current)
             current = []
     if current:
@@ -291,8 +262,26 @@ def _break_cost(prev, cur) -> float:
     return cost
 
 
+def _reels_cost(words, j, i, after):
+    """Score each legal group in units of one extra caption."""
+    cost = 1.0
+    next_start = words[i].start if i < len(words) else after
+    available = next_start - words[j].start
+    # Prefer keeping an emphasized word with a neighbour over flashing
+    # a fragment. Also consider the time to the next sentence.
+    if available < _SHORT_CUE - 1e-6:
+        cost += 10.0 + (_SHORT_CUE - available) / _SHORT_CUE
+    if i < len(words):
+        cost += _break_cost(words[i - 1], words[i]) / 500
+    if i - j > 1:
+        for k in range(j, i):
+            if words[k].end - words[k].start >= _SOLO_DURATION:
+                cost += 2.5
+    return cost
+
+
 def _partition_stretch(words: list, max_chars: int, max_lines: int,
-                       max_dur: float) -> list:
+                       max_dur: float, max_words: int, after: float) -> list:
     """Find the minimum-cost partition of one stretch into captions."""
     n = len(words)
     capacity = max_chars * max_lines
@@ -320,12 +309,17 @@ def _partition_stretch(words: list, max_chars: int, max_lines: int,
         # Grow the candidate chunk backwards; once it stops fitting, longer
         # chunks can't fit either (length and duration are monotonic).
         for j in range(i - 1, -1, -1):
+            if max_words and i - j > max_words:
+                break
             if i - j > 1 and not chunk_fits(j, i):
                 break
-            slack = max(0, capacity - chunk_len(j, i))
-            cost = best[j] + slack * slack
-            if j > 0:
-                cost += _break_cost(words[j - 1], words[j])
+            if max_words:
+                cost = best[j] + _reels_cost(words, j, i, after)
+            else:
+                slack = max(0, capacity - chunk_len(j, i))
+                cost = best[j] + slack * slack
+                if j > 0:
+                    cost += _break_cost(words[j - 1], words[j])
             if cost < best[i]:
                 best[i] = cost
                 back[i] = j
@@ -347,12 +341,26 @@ def _partition_stretch(words: list, max_chars: int, max_lines: int,
     ]
 
 
-def _balanced_captions(all_words: list, max_chars: int, max_lines: int,
-                       max_dur: float) -> list:
-    captions = []
-    for stretch in _split_stretches(all_words):
-        captions.extend(_partition_stretch(stretch, max_chars, max_lines, max_dur))
-    return captions
+def _ease_short_cues(captions, target):
+    """Borrow at most 80 ms on either side when the text cannot fit together.
+
+    Never cross a neighbouring start, shorten another cue below target,
+    or accumulate a shift down the timeline. Single-word mode stays exact.
+    """
+    for i, cue in enumerate(captions[:-1]):
+        nxt = captions[i + 1]
+        missing = target - (nxt["start"] - cue["start"])
+        if missing <= 0:
+            continue
+        left = 0.0
+        if i:
+            left = min(0.080, max(0.0, cue["start"] - captions[i - 1]["start"] - target))
+        right = 0.080
+        if i + 2 < len(captions):
+            right = min(right, max(0.0, captions[i + 2]["start"] - nxt["start"] - target))
+        advance = min(left, max(missing / 2, missing - right))
+        cue["start"] -= advance
+        nxt["start"] += min(right, missing - advance)
 
 
 def words_to_captions(segments: list, fps: float = 24.0,
@@ -366,10 +374,8 @@ def words_to_captions(segments: list, fps: float = 24.0,
     timeline start, so without the shift captions land at the top of the
     timeline instead of over the speech.
 
-    Reels mode (max_words > 0) chunks greedily: short groups timed tightly to
-    speech, emphasized words solo. Plain-SRT mode (max_words == 0) uses
-    balanced segmentation so sentences split at the globally best points
-    instead of packing greedily until the char limit hits.
+    Reels limits words and scores available display time. Plain subtitles
+    use balanced line lengths. Cue starts follow the first word of each group.
 
     Returns list of dicts: [{"start": float, "end": float, "text": str}, ...]
     Each dict represents one caption with timing in seconds.
@@ -404,14 +410,17 @@ def words_to_captions(segments: list, fps: float = 24.0,
     if not all_words:
         return []
 
-    if max_words > 0:
-        captions = _greedy_captions(all_words, max_words, max_chars,
-                                    max_lines, max_dur)
-    else:
-        captions = _balanced_captions(all_words, max_chars, max_lines, max_dur)
+    captions = []
+    stretches = _split_stretches(all_words, max_words > 0)
+    for i, stretch in enumerate(stretches):
+        after = stretches[i + 1][0].start if i + 1 < len(stretches) else float("inf")
+        captions.extend(_partition_stretch(stretch, max_chars, max_lines, max_dur, max_words, after))
+    if max_words > 1:
+        _ease_short_cues(captions, min(min_dur, max_dur, _SHORT_CUE))
 
     # Enforce minimum duration and add gaps
     for i, cap in enumerate(captions):
+        spoken_end = cap["end"]
         dur = cap["end"] - cap["start"]
         if dur < min_dur:
             cap["end"] = cap["start"] + min_dur
@@ -423,11 +432,12 @@ def words_to_captions(segments: list, fps: float = 24.0,
         # Ensure end never overlaps with next caption's start
         if i < len(captions) - 1:
             next_start = captions[i + 1]["start"]
-            if cap["end"] + gap_s > next_start:
-                cap["end"] = max(cap["start"] + 0.1, next_start - gap_s)
-            # Hard clamp: never exceed next caption's start
-            if cap["end"] > next_start:
-                cap["end"] = next_start
+            # Reels can change on consecutive frames. Put blank frames in
+            # actual pauses, never over the last spoken word. Short cues
+            # in either mode get priority over an artificial gap.
+            gap = min(gap_s, max(0.0, next_start - spoken_end)) if max_words else gap_s
+            gap = min(gap, max(0.0, next_start - cap["start"] - _SHORT_CUE))
+            cap["end"] = min(cap["end"], next_start - gap)
         # Never emit start >= end. The comparison is in MILLISECONDS because
         # that is the SRT's resolution: a 0.3ms sliver passes a float
         # comparison but writes as a zero-duration cue, which makes strict
@@ -450,131 +460,6 @@ def words_to_captions(segments: list, fps: float = 24.0,
         for cap in captions:
             cap["start"] += offset_s
             cap["end"] += offset_s
-
-    return captions
-
-
-def _greedy_captions(all_words: list, max_words: int, max_chars: int,
-                     max_lines: int, max_dur: float) -> list:
-    """Greedy chunker for Reels mode (max_words > 0)."""
-    # Held / isolated words land on their own caption for emphasis.
-    emphasized = _mark_emphasized(all_words)
-
-    # Group words into caption blocks
-    captions = []
-    block_words = []
-    block_text = ""
-
-    for idx, word in enumerate(all_words):
-        w_text = word.text
-        is_emphasized = emphasized[idx]
-
-        # Check if adding this word exceeds our limits
-        test_text = f"{block_text} {w_text}".strip()
-        test_lines = _split_into_lines(test_text, max_chars)
-
-        # Check word count limit
-        too_many_words = len(block_words) >= max_words
-
-        # Check timing: would this block exceed max duration?
-        if block_words:
-            block_dur = word.end - block_words[0].start
-            too_long = block_dur > max_dur
-        else:
-            too_long = False
-
-        # Check if too many lines
-        # Width matters as well as line count: a word longer than max_chars
-        # forms a single over-wide line, which passes a count-only check and
-        # lets more words pile onto the same caption.
-        too_many_lines = (
-            len(test_lines) > max_lines
-            or (len(block_words) > 0
-                and any(len(l) > max_chars for l in test_lines))
-        )
-
-        # Check pause between this word and the previous one
-        if block_words:
-            pause = word.start - block_words[-1].end
-        else:
-            pause = 0.0
-
-        # Tiered pause handling: a hard pause always breaks; a smaller pause
-        # only breaks once the caption has been on screen long enough that
-        # the viewer needs a refresh.
-        if block_words:
-            block_dur_so_far = block_words[-1].end - block_words[0].start
-        else:
-            block_dur_so_far = 0.0
-
-        # >0.18s pause = clear breath pause -> always break
-        hard_pause = block_words and pause > 0.18
-        # any micro-pause (>0.06s) breaks if caption has been up for ~0.6s+
-        micro_pause = block_words and pause > 0.06 and block_dur_so_far > 0.6
-        natural_break = hard_pause or micro_pause
-
-        # Sentence-ending punctuation always breaks (. ! ?). Soft punctuation
-        # (, ; :) still needs a >0.2s pause since Whisper puts those unreliably.
-        # Abbreviations ("t.ex.", "bl.a.") end in '.' without ending a sentence.
-        if block_words:
-            prev = block_words[-1].text.rstrip()
-            is_abbrev = prev.lower() in _ABBREVIATIONS
-            hard_punct = prev.endswith((".", "!", "?")) and not is_abbrev
-            soft_punct = prev.endswith((",", ";", ":")) and pause > 0.2
-            punct_break = hard_punct or soft_punct
-        else:
-            punct_break = False
-
-        # Suppress soft breaks if the current block would end on a connector
-        # word ("Thomas Sjögren i" / "alla tre av de" -> bad). Hard punctuation
-        # and word/char/duration limits still force a break.
-        if block_words:
-            last_lc = _strip_trailing_punct(block_words[-1].text.lower())
-            ends_on_connector = last_lc in _NOBREAK_TRAILING
-        else:
-            ends_on_connector = False
-
-        # Flush current block if needed. Emphasized words always get their
-        # own caption: flush whatever's pending, write the word as a solo
-        # block, and reset.
-        should_flush = block_words and (
-            too_many_words or too_many_lines or too_long or
-            punct_break or
-            is_emphasized or
-            (natural_break and not ends_on_connector)
-        )
-
-        if should_flush:
-            captions.append({
-                "start": block_words[0].start,
-                "end": block_words[-1].end,
-                "text": block_text,
-            })
-            block_words = []
-            block_text = ""
-
-        block_words.append(word)
-        block_text = _join_words([block_text, w_text]) if block_text else w_text
-
-        # If this word is emphasized, close the block right after adding it
-        # so it stands alone on screen.
-        if is_emphasized:
-            captions.append({
-                "start": block_words[0].start,
-                "end": block_words[-1].end,
-                "text": block_text,
-            })
-            block_words = []
-            block_text = ""
-            continue
-
-    # Flush remaining
-    if block_words:
-        captions.append({
-            "start": block_words[0].start,
-            "end": block_words[-1].end,
-            "text": block_text,
-        })
 
     return captions
 

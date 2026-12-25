@@ -18,6 +18,7 @@ DEFAULT_CONFIG = {
     # Use KB-Whisper (KBLab Swedish fine-tune) when
     # the language is explicitly "sv". Auto/other languages always use large-v3.
     "use_kb_whisper": True,
+    "align_swedish": True,      # Match Swedish words to speech with local VoxRex
     # Optional Mac override. Prefer a local conversion, then the pinned MLX build.
     "kb_whisper_mlx_path": None,
     "beam_size": 10,            # Windows/faster-whisper only; mlx (Mac) decodes greedily
@@ -33,7 +34,7 @@ DEFAULT_CONFIG = {
     "max_lines": 1,                  # 1 = single-line captions (clean for podcast/interview)
     "min_duration_s": 1.0,
     "max_duration_s": 7.0,
-    "gap_frames": 2,            # gap between subtitles in frames
+    "gap_frames": 2,            # preferred gap in frames, limited by speech
     # ALL CAPS caption text. Resolve's subtitle track style has no caps
     # transform (and no styling API at all), so caps live in the text.
     "uppercase": True,

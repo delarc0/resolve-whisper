@@ -38,7 +38,7 @@ function select(name) {
   $('#srt').textContent = (name === 'reels' ? 'Reels' : 'Podcast') + ' SRT';
   $('#notice').textContent = '';
   field.hidden = true;
-  show(preview ? 1.18 : audio.currentTime);
+  show(preview ? 1.50 : audio.currentTime);
 }
 
 /** @param {number} t */

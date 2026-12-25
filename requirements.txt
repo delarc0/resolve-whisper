@@ -6,3 +6,6 @@ ctranslate2>=4.9.5,<5
 av>=18.1.1,<19
 numpy>=2.4.6,<3
 filelock>=4.7.0
+# Direct imports for the pinned Swedish timing model (also used by faster-whisper).
+onnxruntime>=1.23.2,<2
+huggingface-hub>=2.8.0,<3

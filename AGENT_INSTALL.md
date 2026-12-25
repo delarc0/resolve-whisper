@@ -105,7 +105,7 @@ Check and report each of these before touching anything:
 ```
 uname -m                      # must be arm64 (Apple Silicon). Intel Macs are NOT supported.
 sw_vers -productVersion       # macOS 13+ recommended
-df -h ~                       # ~3 GB per model plus dependencies
+df -h ~                       # ~3 GB per model, 317 MB for Swedish timing, plus dependencies
 ls "/Applications/DaVinci Resolve/DaVinci Resolve.app"   # Resolve must be installed
 xcode-select -p               # command line tools (needed for git/brew)
 ```
@@ -170,6 +170,7 @@ silero-vad, ffmpeg via brew if missing), copies the menu entries into
 Resolve, and prepares the configured model (KB-Whisper for Swedish by
 default). Check for "Model ready" and any fallback warnings. Auto and
 other languages use a separate download, about 3 GB, on first use.
+Swedish timing uses an additional 317 MB VoxRex download by default.
 
 # Shared steps (Mac and Windows)
 
@@ -261,7 +262,7 @@ Run everything in **PowerShell** yourself.
 ```powershell
 [Environment]::Is64BitOperatingSystem            # must be True
 (Get-CimInstance Win32_OperatingSystem).Caption  # Windows 10/11
-Get-PSDrive C | Select-Object Free               # ~6 GB for both models, plus dependencies
+Get-PSDrive C | Select-Object Free               # ~6.3 GB for all three models, plus dependencies
 Test-Path "C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe"  # Resolve installed?
 python --version                                 # or: py --version
 nvidia-smi                                        # works -> GPU (CUDA) mode; missing -> CPU mode
@@ -297,7 +298,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 
 This creates the Python environment, installs faster-whisper (plus the CUDA
 PyTorch build if an NVIDIA GPU is present), copies the menu entries into
-Resolve, and prepares both models by default (about 6 GB total).
+Resolve, and prepares both Whisper models and the Swedish timing model (about 6.3 GB total).
 Check for a download error before continuing. If winget installed ffmpeg,
 open a fresh PowerShell so it is on PATH.
 

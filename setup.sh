@@ -103,7 +103,7 @@ echo "$APP_DIR" > "$RESOLVE_SCRIPTS/resolve_whisper_path.txt"
 # Pre-create the captions output dir referenced in the post-install message
 mkdir -p "$HOME/Desktop/Captions"
 
-echo "  [4/4] Preparing the configured model (first download ~3 GB)..."
+echo "  [4/4] Preparing the configured model (~3 GB, plus 317 MB for Swedish timing)..."
 # Use the runtime selection, including local conversions and the stock
 # fallback. The other model downloads only if a preset needs it.
 if (cd "$APP_DIR" && .venv/bin/python3 -c 'from transcribe import Transcriber; print("         Model ready:", Transcriber().model_name)'); then
@@ -111,6 +111,11 @@ if (cd "$APP_DIR" && .venv/bin/python3 -c 'from transcribe import Transcriber; p
 else
     echo "  WARN: Model preparation failed. Check the error above. First use will retry."
 fi
+
+(cd "$APP_DIR" && .venv/bin/python3 -c 'import config
+if config.cfg["align_swedish"] and config.cfg["language"] == "sv":
+    from alignment import prepare_model
+    prepare_model()') || echo "  WARN: Swedish timing model unavailable. First use will retry."
 
 BUILD="$("$APP_DIR/.venv/bin/python3" "$APP_DIR/version.py" 2>/dev/null || echo unknown)"
 

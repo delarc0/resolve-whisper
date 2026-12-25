@@ -47,14 +47,16 @@ assisting non-technical users. Human-facing instructions live in README.md.
   agents to read, and creates the "Audio Only" preset if it is missing. It
   borrows the Deliver page under the same restore rules as the render path
 - `transcribe.py` - Whisper wrapper. Backend splits at ONE branch: mlx +
-  silero-vad pre-pass (Mac) vs faster-whisper with its built-in VAD
-  (Windows/other). The silero pre-pass and its ffmpeg/AAC decode fallback
-  are Mac-path-only
-- `srt.py` - word→caption chunking and SRT generation. Two chunkers: greedy
-  (Reels, max_words > 0) and balanced (Auto/Podcast, max_words == 0) which
-  splits at sentence/silence boundaries then picks break points by cost
-  minimization (even fill, connector penalty, pause bonus) to avoid orphan
-  fragments
+  silero-vad (Mac) vs faster-whisper with its own VAD (Windows/other).
+  The Windows backend passes separate speech ranges on the original clock.
+  Concatenating across pauses can drop a repeated take entirely.
+- `alignment.py` - explicit Swedish only. Both backends pass original mono
+  audio to a pinned local VoxRex ONNX model after recognition. Match letters
+  with CTC in bounded windows. Keep the text and use Whisper times if the
+  timing pass fails. Commit changes only after every window succeeds.
+- `srt.py` - both presets partition speech at sentence and silence boundaries.
+  Podcast balances line lengths. Reels prefers held words on their own when
+  that leaves enough time to read the adjacent captions.
 - `progress_ui.py` - Tk progress window; talks to caption.py via an atomic
   JSON status file; Cancel delivers SIGTERM on Mac or a per-run request file on Windows
 - `settings_ui.py` - settings dialog for the Custom preset (caption.py
