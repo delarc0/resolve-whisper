@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <base href="../">
+  <title>Resolve Whisper | Svenska undertexter i DaVinci Resolve Studio</title>
+  <meta name="description" content="Spela upp samma inspelning med två olika textningar. Resolve Whisper skapar redigerbara undertexter och SRT-filer lokalt på Mac med Apple Silicon och på Windows.">
+  <link rel="canonical" href="https://delarc0.github.io/resolve-whisper/sv/">
+  <link rel="alternate" hreflang="en" href="https://delarc0.github.io/resolve-whisper/">
+  <link rel="alternate" hreflang="sv" href="https://delarc0.github.io/resolve-whisper/sv/">
+  <meta name="theme-color" content="#090e15">
+  <meta property="og:title" content="Resolve Whisper | Svenska undertexter i DaVinci Resolve Studio">
+  <meta property="og:description" content="Spela upp samma inspelning med två olika textningar. Resolve Whisper skapar redigerbara undertexter och SRT-filer lokalt på Mac med Apple Silicon och på Windows.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://delarc0.github.io/resolve-whisper/sv/">
+  <meta property="og:locale" content="sv_SE">
+  <meta property="og:image" content="https://delarc0.github.io/resolve-whisper/resolve-whisper.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Svensk textning över Stockholms stadshus i solnedgången">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="demo.css">
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <header>
+    <h1><img src="icon.svg" width="36" height="36" alt="">Resolve Whisper</h1>
+    <a id="language" lang="en" hreflang="en" href="./">English</a>
+    <a class="star" href="https://github.com/delarc0/resolve-whisper" title="Öppna projektet och välj Star">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l3.1 6.4 7 1-5 5 1.1 7L12 18l-6.2 3.4 1.1-7-5-5 7-1z"/></svg>
+      Stjärnmärk på GitHub
+    </a>
+  </header>
+  <main>
+    <p class="intro">Redigerbara undertexter i DaVinci Resolve Studio. Körs lokalt på Mac med Apple Silicon och på Windows.</p>
+    <div id="player" hidden>
+      <button id="screen" aria-label="Spela upp eller pausa det svenska klippet">
+        <img src="stockholm.webp" width="2000" height="712" alt="">
+        <span id="caption" lang="sv"></span>
+      </button>
+      <div class="deck">
+        <div class="transport">
+          <div class="readout"><button type="button" id="play" data-play="Spela" data-pause="Paus"></button><output for="seek">1.18 s</output></div>
+          <div class="seek">
+            <canvas width="1600" height="100" aria-hidden="true"></canvas>
+            <input id="seek" type="range" min="0" max="3.84" step="0.01" value="1.18" aria-label="Uppspelningsposition i sekunder">
+          </div>
+        </div>
+        <div class="tracks" role="group" aria-label="Välj textning">
+          <button id="podcast" aria-pressed="true"><b>Podcast</b><span lang="sv"></span></button>
+          <button id="reels" aria-pressed="false"><b>Reels</b><span lang="sv"></span></button>
+        </div>
+      </div>
+    </div>
+    <video id="fallback" src="resolve-whisper.mp4" controls preload="none" playsinline aria-label="Jämför Podcast och Reels"></video>
+    <div class="actions">
+      <a class="install" href="https://github.com/delarc0/resolve-whisper#install">Installera Resolve Whisper ↗</a>
+      <button type="button" id="copy" hidden>Kopiera länk</button>
+      <button type="button" id="share" hidden>Dela klipp</button>
+      <a href="resolve-whisper.mp4" download>Hämta MP4</a>
+      <a id="srt" href="https://github.com/delarc0/resolve-whisper/tree/main/examples">SRT-filer</a>
+    </div>
+    <div id="notice" role="status"></div>
+    <input id="url" aria-label="Länk till vald textning" type="text" readonly hidden>
+    <p class="note">Växla mellan Podcast och Reels för att jämföra undertexterna. Korta texter kan dyka upp för tidigt eller försvinna snabbt. Kontrollera tajmningen före publicering.</p>
+  </main>
+  <footer>
+    <a href="https://github.com/delarc0/resolve-whisper/tree/main/benchmarks">Svenskt test · 100 inspelningar</a>
+    <span>Ljudklipp · <a href="https://huggingface.co/datasets/KlangAI/klang-dialects">Klang Dialects</a>, 2026 · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></span>
+  </footer>
+</body>
+</html>

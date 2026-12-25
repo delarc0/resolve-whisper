@@ -1,23 +1,29 @@
 # Resolve Whisper
 
-Turn a marked section of your **DaVinci Resolve Studio** timeline into editable subtitles and an SRT file. Audio stays on your Mac or Windows PC.
+Generate editable subtitles and an SRT file from a marked range in **DaVinci Resolve Studio**. Reels and Podcast use KB-Whisper for Swedish. Audio stays on your Mac or Windows PC.
 
-[**Install on Mac**](#mac-apple-silicon) · [**Install on Windows**](#windows-1011) · [Try it without Resolve](#try-a-file-without-resolve) · [Update](#updating)
+[**Play the demo with sound**](https://delarc0.github.io/resolve-whisper/) · [På svenska](README.sv.md) · [Install on Mac](#mac-apple-silicon) · [Install on Windows](#windows-1011) · [Update](#updating)
 
+<a href="https://delarc0.github.io/resolve-whisper/">
 <picture>
   <source media="(max-width: 680px) and (prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/delarc0/resolve-whisper/main/docs/timeline-mobile.png">
   <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/delarc0/resolve-whisper/main/docs/timeline.png">
   <source media="(max-width: 680px)" srcset="https://raw.githubusercontent.com/delarc0/resolve-whisper/main/docs/timeline-mobile.gif">
   <img src="docs/timeline.gif" width="100%" alt="A Stockholm ferry at sunset. The same Swedish question appears in two long captions with Podcast and five short ones with Reels.">
 </picture>
+</a>
 
 The same Swedish dinner invitation takes [two captions in Podcast](examples/podcast.srt) and [five in Reels](examples/reels.srt). The animation uses the subtitle timings and waveform from [this 6.48-second recording](examples/swedish.flac?raw=true) by [Klang](https://huggingface.co/datasets/KlangAI/klang-dialects) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+
+[Switch to Reels](https://delarc0.github.io/resolve-whisper/?preset=reels) · [Download the 10-second MP4](https://delarc0.github.io/resolve-whisper/resolve-whisper.mp4) · [Try your own file without Resolve](#try-a-file-without-resolve)
 
 ## Choosing a preset
 
 Use **Podcast** for full sentences in Swedish or **Reels** for one to three words at a time. Both use [KB-Whisper](https://huggingface.co/KBLab/kb-whisper-large). For other languages, **Auto** detects the language with Whisper large-v3. **Custom** lets you set the line length, case and punctuation.
 
-On 100 recordings of people reading Swedish aloud, KB-Whisper made **25 word errors** and large-v3 made **101** across 1,030 reference words on Apple Silicon. [See the recordings and reproduce the comparison](benchmarks/README.md).
+On 100 recordings of people reading Swedish aloud, KB-Whisper made **25 word errors** and large-v3 made **101** across 1,030 reference words on Apple Silicon. [Reproduce the wording benchmark](benchmarks/README.md).
+
+**Check timing before export.** Some captions appear early. In the example, Reels shows “ANDRA” for just 177 ms. Use Podcast for longer phrases, or adjust the cue edges on the subtitle track.
 
 ## Install
 

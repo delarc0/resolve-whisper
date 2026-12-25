@@ -8,6 +8,7 @@ venv/
 dist/
 build/
 *.wav
+!docs/swedish.wav
 *.tmp
 caption_config.json
 *.log

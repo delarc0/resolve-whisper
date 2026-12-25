@@ -49,3 +49,15 @@ Dataset and [example recording](../examples/swedish.flac) by Klang, 2026,
 the original FLAC from row 0, ID `8700432d9291_0`. Resolve Whisper generated
 the two example SRT files from it. The sample and its transcripts are
 attributed under the same license.
+
+## Check the [listening demo](https://delarc0.github.io/resolve-whisper/)
+
+The player uses the first 3.84 seconds of the example FLAC, converted to
+mono PCM WAV, and the two exported SRT files. The share video plays that
+excerpt twice. The short Reels cues are unchanged. The audio and transcript
+excerpts retain the Klang attribution and CC BY 4.0 license above.
+
+Run `python benchmarks/demo.py --check` from the repository root with
+NumPy and soundfile installed. Omit `--check` to rebuild the WAV, waveform
+and caption data after changing the example. Regenerate the illustration
+and video separately if the recording or cuts change.

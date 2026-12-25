@@ -41,6 +41,7 @@ jobs:
             "python$version" -W error::ResourceWarning -m unittest discover -s tests -v || failed=1
             echo "::endgroup::"
           done
+          python3.12 benchmarks/demo.py --check
           exit "$failed"
 
   windows:
