@@ -32,9 +32,13 @@ caption timing, punctuation or line breaks.
 
 On those same 100 recordings at 24 fps, the [December release](https://github.com/delarc0/resolve-whisper/releases/tag/v2026.12.25)
 produced 91 Reels cues under 250 ms out of 666. With Swedish alignment
-and the revised grouping, none of 533 cues were that short. The script
-below prints the count for the checkout you run. This checks display time.
-It cannot tell you whether the text appears at the right moment.
+and the revised grouping, none of 532 cues were that short. For example,
+in row 91 the release showed “Vi” at 0.760 s, during a pause. The
+[updated version](https://github.com/delarc0/resolve-whisper/commit/84956ae245363b0af8ef2ab43854796a88de680f)
+shows “Vi satt ute” at 1.700 s. The independent estimate for “Vi” was
+1.720 s. The script below reports the short cue count for the checkout
+you run. Display time alone cannot tell you whether the text appears at
+the right moment.
 
 For a separate start-time check, we aligned the reference words to the
 audio with torchaudio MMS_FA. We kept the 86 recordings where the recognized
