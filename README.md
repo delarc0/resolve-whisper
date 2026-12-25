@@ -1,28 +1,23 @@
-# LAB37 TOOLS: Resolve Whisper
+# Resolve Whisper
 
-[![tests](https://github.com/delarc0/resolve-whisper/actions/workflows/tests.yml/badge.svg)](https://github.com/delarc0/resolve-whisper/actions/workflows/tests.yml)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+Turn a marked section of your **DaVinci Resolve Studio** timeline into editable subtitles and an SRT file. Audio stays on your Mac or Windows PC.
 
-Generate editable subtitles in **DaVinci Resolve Studio** on Apple Silicon
-or Windows. Choose a preset in Workspace > Scripts to caption the marked
-range. You also get an SRT file. Audio stays on your computer.
+[**Install on Mac**](#mac-apple-silicon) · [**Install on Windows**](#windows-1011) · [Try it without Resolve](#try-a-file-without-resolve) · [Update](#updating)
 
-**Swedish** uses [KB-Whisper](https://huggingface.co/KBLab/kb-whisper-large)
-with Reels and Podcast. **Auto** detects the language using Whisper large-v3.
-On [100 recordings of people reading Swedish aloud](benchmarks/README.md),
-the Mac version made **25 word errors with KB-Whisper** and **101 with
-large-v3** across 1,030 reference words. [Run the comparison](benchmarks/README.md#run-it-on-apple-silicon).
+<picture>
+  <source media="(max-width: 680px) and (prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/delarc0/resolve-whisper/main/docs/timeline-mobile.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/delarc0/resolve-whisper/main/docs/timeline.png">
+  <source media="(max-width: 680px)" srcset="https://raw.githubusercontent.com/delarc0/resolve-whisper/main/docs/timeline-mobile.gif">
+  <img src="docs/timeline.gif" width="100%" alt="A Stockholm ferry at sunset. The same Swedish question appears in two long captions with Podcast and five short ones with Reels.">
+</picture>
 
-### One recording, two presets
+The same Swedish dinner invitation takes [two captions in Podcast](examples/podcast.srt) and [five in Reels](examples/reels.srt). The animation uses the subtitle timings and waveform from [this 6.48-second recording](examples/swedish.flac?raw=true) by [Klang](https://huggingface.co/datasets/KlangAI/klang-dialects) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
-| [Podcast SRT](examples/podcast.srt) | [Reels SRT](examples/reels.srt) |
-| --- | --- |
-| SKA DU MED PÅ MIDDAG IKVÄLL<br>ELLER HAR DU ANDRA PLANER? | SKA DU MED<br>PÅ MIDDAG IKVÄLL<br>ELLER HAR DU<br>ANDRA<br>PLANER |
+## Choosing a preset
 
-[Download the 6.48-second recording](examples/swedish.flac?raw=true)
-from [Klang Dialects](https://huggingface.co/datasets/KlangAI/klang-dialects)
-by Klang, 2026 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
-You can [try it without opening Resolve](#try-a-file-without-resolve).
+Use **Podcast** for full sentences in Swedish or **Reels** for one to three words at a time. Both use [KB-Whisper](https://huggingface.co/KBLab/kb-whisper-large). For other languages, **Auto** detects the language with Whisper large-v3. **Custom** lets you set the line length, case and punctuation.
+
+On 100 recordings of people reading Swedish aloud, KB-Whisper made **25 word errors** and large-v3 made **101** across 1,030 reference words on Apple Silicon. [See the recordings and reproduce the comparison](benchmarks/README.md).
 
 ## Install
 
@@ -103,10 +98,13 @@ if you ran it before.
    Subtitles to Timeline**. If it isn't visible, use **File > Import >
    Subtitle** and select the SRT from the output folder.
 
-<p>
-  <img src="docs/settings.png" alt="Custom captions with Swedish, 42 characters per line and all caps selected" width="420" align="top">
-  <img src="docs/progress.png" alt="Transcription progress and Cancel button" width="410" align="top">
-</p>
+<details>
+<summary>See the Custom settings and progress windows on Mac</summary>
+<br>
+<img src="docs/settings.png" alt="Swedish, 42 characters per line and all caps selected in Custom" width="390" align="top">
+<img src="docs/progress.png" alt="Transcription progress and Cancel button" width="380" align="top">
+</details>
+
 
 Never drag SRT files from Finder onto the timeline - Resolve 21.0.2 has a
 crash bug in its drag handler (worst on collaboration projects with locked
@@ -284,8 +282,6 @@ File mode defaults to Swedish on a fresh install. If `video.srt` exists,
 the next run writes `video (2).srt`. An explicit `--output` replaces
 the chosen SRT.
 
----
-
 ## Requirements
 
 - DaVinci Resolve Studio 18+ for the timeline workflow. File mode runs independently.
@@ -293,8 +289,6 @@ the chosen SRT.
 - Mac (Apple Silicon, mlx backend) or Windows 10/11 (faster-whisper backend;
   NVIDIA GPU used automatically via CUDA, else CPU)
 - About 3 GB per model, plus Python dependencies and optional CUDA libraries
-
----
 
 ## Support
 
@@ -305,14 +299,10 @@ Remove project names and personal paths before posting.
 
 [Contributing](CONTRIBUTING.md) covers testing and pull requests.
 
----
-
 ## License
 
 MIT - see [LICENSE](LICENSE). The Whisper models and DaVinci Resolve
 itself carry their own separate licenses. The example audio and transcripts
 are [attributed separately](benchmarks/README.md).
 
----
-
-LAB37 TOOLS // lab37.io
+[LAB37](https://lab37.io/) · [Latest release](https://github.com/delarc0/resolve-whisper/releases/latest) · [Test runs](https://github.com/delarc0/resolve-whisper/actions/workflows/tests.yml)
