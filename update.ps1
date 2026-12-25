@@ -36,7 +36,15 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 
 $venvPy = Join-Path $AppDir ".venv\Scripts\python.exe"
 if (Test-Path -LiteralPath $venvPy) {
-    & $venvPy -c "from caption import _acquire_run_lock; import sys; sys.exit(not _acquire_run_lock())"
+    # Do not import the checkout. The update may be repairing a broken edit.
+    $probe = @'
+import msvcrt, os, tempfile
+path = os.path.join(tempfile.gettempdir(), 'resolve_whisper.lock')
+with open(path, 'a+b') as lock:
+    lock.seek(0)
+    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+'@
+    & $venvPy -I -c $probe
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  Could not acquire the caption lock. Wait for any running job to finish."
         exit 1

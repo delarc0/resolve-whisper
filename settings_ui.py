@@ -147,8 +147,8 @@ def run_dialog() -> "dict | None":
         }
         root.destroy()
 
-    th.make_button(btn_row, "Cancel", "secondary", _cancel).pack(side="left")
-    start_btn = th.make_button(btn_row, "Generate Captions", "primary", _start)
+    th.CaptionButton(btn_row, "Cancel", "secondary", _cancel).pack(side="left")
+    start_btn = th.CaptionButton(btn_row, "Generate Captions", "primary", _start)
     start_btn.pack(side="right")
 
     root.bind("<Return>", _start)

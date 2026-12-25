@@ -23,6 +23,7 @@ _FFMPEG = (shutil.which("ffmpeg") or
 
 
 def _make_aac(path, seconds=2):
+    assert _FFMPEG is not None
     subprocess.run(
         [_FFMPEG, "-v", "error", "-f", "lavfi",
          "-i", f"sine=frequency=440:duration={seconds}",
@@ -60,6 +61,7 @@ class TestAacFallback(unittest.TestCase):
         self.assertGreater(float(abs(audio).max()), 0.1)
 
     def test_wav_still_uses_soundfile_path(self):
+        assert _FFMPEG is not None
         wav_path = os.path.join(self.tmpdir, "ref.wav")
         subprocess.run(
             [_FFMPEG, "-v", "error", "-f", "lavfi",

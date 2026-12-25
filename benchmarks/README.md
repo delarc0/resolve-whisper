@@ -35,7 +35,7 @@ run the following commands. The data download is about 124 MB. Each model
 uses about 3 GB. The extra packages are only needed for this comparison.
 
 ```sh
-.venv/bin/python -m pip install pyarrow rapidfuzz
+.venv/bin/python -m pip install --upgrade pyarrow rapidfuzz
 curl -fL 'https://huggingface.co/datasets/KlangAI/klang-dialects/resolve/4117db6f1c53f5c1ca03309ce2a8060b96653708/data/sv/clean/test-00000-of-00002.parquet' -o /tmp/klang-sv-clean.parquet
 .venv/bin/python benchmarks/swedish.py /tmp/klang-sv-clean.parquet
 ```

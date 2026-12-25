@@ -27,7 +27,6 @@ MUTED = "#989898"       # muted-foreground (0.68, AA)
 DISABLED = "#696969"    # (0.52)
 RING = "#A4A4A4"        # focus ring (0.72)
 RED = "#FF6467"         # destructive
-AMBER = "#DFA11A"       # warning
 SUCCESS = "#4CC157"     # success
 
 FONT_UI = "Helvetica Neue"
@@ -55,56 +54,39 @@ def section_label(parent, text, pady=(14, 6)):
              fg=MUTED, bg=BG).pack(anchor="w", pady=pady)
 
 
-def make_button(parent, text, kind="secondary", command=None):
-    """Label styled as a button (Aqua ignores colors on real tk.Button)."""
-    styles = {
-        "primary": dict(bg=FG, fg=BG, hover=FG_ACTIVE,
-                        font=(FONT_UI, 11, "bold"), padx=16, pady=6),
-        "secondary": dict(bg=SECONDARY, fg=FG, hover=BORDER,
-                          font=(FONT_UI, 11), padx=16, pady=6),
-        "ghost": dict(bg=BG, fg=MUTED, hover=BG,
-                      font=(FONT_UI, 10), padx=4, pady=2),
-    }
-    st = styles[kind]
-    btn = tk.Label(
-        parent, text=text, font=st["font"], fg=st["fg"], bg=st["bg"],
-        padx=st["padx"], pady=st["pady"], cursor="hand2", takefocus=1,
-        highlightthickness=1, highlightbackground=parent["bg"],
-        highlightcolor=RING,
-    )
-    state = {"enabled": True}
+class CaptionButton(tk.Label):
+    """Keyboard-accessible button with custom colors on macOS Aqua."""
 
-    def _hover(_e):
-        if state["enabled"]:
-            btn.config(bg=st["hover"], fg=FG if kind == "ghost" else st["fg"])
+    def __init__(self, parent, text, kind="secondary", command=None):
+        primary = kind == "primary"
+        self.fill = FG if primary else SECONDARY
+        self.ink = BG if primary else FG
+        self.hover = FG_ACTIVE if primary else BORDER
+        self.enabled = True
+        self.command = command
+        super().__init__(
+            parent, text=text, font=(FONT_UI, 11, "bold") if primary else (FONT_UI, 11),
+            fg=self.ink, bg=self.fill, padx=16, pady=6, cursor="hand2", takefocus=1,
+            highlightthickness=1, highlightbackground=parent["bg"], highlightcolor=RING,
+        )
+        self.bind("<Enter>", self._hover)
+        self.bind("<Leave>", self._hover)
+        for event in ("<Button-1>", "<Return>", "<space>"):
+            self.bind(event, self._click)
 
-    def _rest(_e=None):
-        if state["enabled"]:
-            btn.config(bg=st["bg"], fg=st["fg"])
+    def _hover(self, event):
+        if self.enabled:
+            self.config(bg=self.hover if event.type == tk.EventType.Enter else self.fill)
 
-    def _click(_e):
-        if state["enabled"] and command:
-            command()
+    def _click(self, event):
+        if self.enabled and self.command:
+            self.command()
         return "break"
 
-    btn.bind("<Enter>", _hover)
-    btn.bind("<Leave>", _rest)
-    btn.bind("<Button-1>", _click)
-    btn.bind("<Return>", _click)
-    btn.bind("<space>", _click)
-
-    def set_enabled(flag):
-        state["enabled"] = flag
-        if flag:
-            btn.config(bg=st["bg"], fg=st["fg"], cursor="hand2")
-        else:
-            btn.config(bg=SECONDARY if kind == "primary" else st["bg"],
-                       fg=DISABLED, cursor="arrow")
-
-    btn.set_enabled = set_enabled
-    btn.set_text = lambda t: btn.config(text=t)
-    btn.is_enabled = lambda: state["enabled"]
-    return btn
+    def set_enabled(self, flag):
+        self.enabled = flag
+        self.config(bg=self.fill if flag else SECONDARY, fg=self.ink if flag else DISABLED,
+                    cursor="hand2" if flag else "arrow")
 
 
 def make_dropdown(parent, label_text, options, initial_value,

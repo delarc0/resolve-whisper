@@ -81,7 +81,7 @@ echo "  [2/4] Updating dependencies and testing speech detection..."
 RESOLVE_SCRIPTS="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Edit"
 
 echo "  [3/4] Installing Lua launchers to Resolve..."
-mkdir -p "$RESOLVE_SCRIPTS"
+mkdir -p "$RESOLVE_SCRIPTS" "$HOME/Library/Logs"
 # Clean up legacy installs:
 # - _launcher.lua: old shared launcher, junk menu entry (presets are
 #   self-contained now)

@@ -5,7 +5,7 @@ Adapted from a real-time dictation transcriber for file-based captioning.
 import logging
 from dataclasses import dataclass
 
-from config import cfg
+from config import CAPTION_SYMBOLS, cfg
 import config as _config
 
 log = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ def clean_word(text: str, language=None) -> str:
     # A token with no word characters at all is an artifact, not a word
     # (bare "-", "...", "♪"). Left in, it becomes a caption whose text is
     # empty once punctuation is stripped.
-    if not any(ch.isalnum() or ch in "%‰€$£¥&+=" for ch in stripped):
+    if not any(ch.isalnum() or ch in CAPTION_SYMBOLS for ch in stripped):
         return ""
 
     lower = stripped.lower().strip(".,!?;:")
@@ -154,6 +154,9 @@ def _caption_segment(text, raw_words, language, offset=0.0, limit=float("inf")):
         if cleaned and word.probability >= threshold:
             word.text = cleaned
             words.append(word)
+        elif (words and word.text[-1] in ".!?" and words[-1].text[-1] not in ".!?"
+              and word.text.lower().strip(".,!?;:") in FILLER_WORDS.get(language, ())):
+            words[-1].text += word.text[-1]
     if not words:
         return None
     return Segment(" ".join(w.text for w in words), words[0].start, words[-1].end, words)
@@ -163,6 +166,7 @@ class Transcriber:
     def __init__(self):
         self._vad = None
         self.model = None
+        self._device = _config.DEVICE
         # Pick the model from the configured language: Swedish -> KB-Whisper,
         # everything else -> large-v3. Resolved once here since cfg["language"]
         # is set before the Transcriber is built.
@@ -220,6 +224,7 @@ class Transcriber:
                     log.warning(f"Could not load {name} on {device} ({e}). Trying fallback.")
                 else:
                     self.model_name = name
+                    self._device = device
                     return model
 
     def _warm_mlx(self):
@@ -255,8 +260,19 @@ class Transcriber:
         try:
             if _config.IS_MAC:
                 return self._transcribe_mlx(audio_path, on_progress)
-            else:
+            try:
                 return self._transcribe_faster_whisper(audio_path, on_progress)
+            except (RuntimeError, OSError) as exc:
+                # CTranslate2 can load its GPU libraries lazily, even after
+                # returning several segments. Discard that partial result.
+                if self._device != "cuda" or not any(
+                        name in str(exc).lower() for name in ("cuda", "cublas", "cudnn")):
+                    raise
+                log.warning(f"GPU transcription failed ({exc}). Retrying on CPU.")
+            from faster_whisper import WhisperModel
+            self.model = WhisperModel(self.model_name, device="cpu", compute_type="int8")
+            self._device = "cpu"
+            return self._transcribe_faster_whisper(audio_path, on_progress)
         except Exception as e:
             log.error(f"Transcription failed: {e}")
             raise TranscriptionError(str(e)) from e
@@ -446,7 +462,10 @@ class Transcriber:
                 break
         if self.model is None:
             raise TranscriptionError("MLX model is unavailable")
-        mel = log_mel_spectrogram(np.concatenate(samples), n_mels=self.model.dims.n_mels)
+        # Pad the waveform before converting to log-Mel. Zero features do
+        # not represent silence to the language classifier.
+        mel = log_mel_spectrogram(np.concatenate(samples), n_mels=self.model.dims.n_mels,
+                                  padding=remaining)
         _, probabilities = self.model.detect_language(pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16))
         return max(probabilities, key=probabilities.get)
 

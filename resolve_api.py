@@ -116,7 +116,7 @@ def _start_rendering_compat(project, job_id) -> bool:
     return False
 
 
-def _validate_audio_only_settings(settings: dict) -> list:
+def _validate_audio_only_settings(settings: object) -> list:
     """Return a list of human-readable problems with an audio-only render config.
 
     Empty list = preset is correctly configured. Pure helper, unit-testable.
@@ -325,13 +325,19 @@ def _restore_deliver_state(project, saved_fmt: dict, saved_mode,
                            clear_unknown_output: bool = False, *, saved_job=None):
     """Put the Deliver page back to roughly what the user had before our run.
 
-    We can restore format/codec/mode (the API exposes getters) but not the
-    user's preset NAME (no API for that), so the dropdown will show 'Custom'
-    rather than the original preset name. The format/codec being right means
-    the user's next video export doesn't start on Audio Only. We also clear
-    our injected TargetDir/CustomName so the user's path field isn't filled
-    with our temp location.
+    Some Resolve versions expose the preset and output filename only on
+    the probe job. Reload a known preset first, then restore reported edits.
+    Settings omitted from the job cannot be reconstructed reliably.
     """
+    if saved_job:
+        preset = saved_job.get("PresetName")
+        if preset and preset in (_safe(project.GetRenderPresetList) or []):
+            _safe(project.LoadRenderPreset, preset)
+        filename = saved_job.get("OutputFilename")
+        if saved_custom_name is None and isinstance(filename, str) and filename:
+            # Resolve 21 reports the output file, including its extension,
+            # instead of the CustomName passed to SetRenderSettings.
+            saved_custom_name = os.path.splitext(os.path.basename(filename))[0]
     if isinstance(saved_fmt, dict):
         fmt = saved_fmt.get("format")
         codec = saved_fmt.get("codec")
@@ -340,9 +346,11 @@ def _restore_deliver_state(project, saved_fmt: dict, saved_mode,
     if saved_mode is not None:
         _safe(project.SetCurrentRenderMode, saved_mode)
     if saved_job:
-        settings = _restorable_settings(saved_job)
-        if settings and not _safe(project.SetRenderSettings, settings):
-            log.warning("Resolve could not restore all export settings. Check Deliver before exporting.")
+        # A codec-specific setting can be refused. Do not lose unrelated
+        # fields just because one value is unsupported by this version.
+        for key, value in _restorable_settings(saved_job).items():
+            if not _safe(project.SetRenderSettings, {key: value}):
+                log.warning(f"Could not restore {key}. Check Deliver before exporting.")
     # Put the user's own output location back. Blanking these unconditionally
     # (the old behaviour) destroyed the user's Deliver page path and filename
     # on every run AND every health check -- our temp dir was not the only
@@ -356,7 +364,7 @@ def _restore_deliver_state(project, saved_fmt: dict, saved_mode,
         # nothing, so both conditions have to hold.
         log.warning("Could not read your Deliver output path before changing "
                     "it; clearing it rather than leaving the tool's path there.")
-        _safe(project.SetRenderSettings, {"TargetDir": "", "CustomName": ""})
+        _safe(project.SetRenderSettings, {"TargetDir": "", "CustomName": saved_custom_name or ""})
     elif saved_target_dir is not None or saved_custom_name is not None:
         _safe(project.SetRenderSettings, {
             "TargetDir": saved_target_dir or "",
@@ -500,6 +508,7 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
     saved_job, pre_existing_ids = _snapshot_output(project)
     output_mutated = False
     job_id = None
+    adding_job = False
     rendering = False
     try:
         log.info(f"Loading '{_AUDIO_PRESET_NAME}' preset...")
@@ -515,7 +524,9 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
             log.error("Resolve rejected the temporary render destination.")
             return None, 0.0
 
+        adding_job = True
         job_id = _safe(project.AddRenderJob)
+        adding_job = False
         if not job_id or job_id in pre_existing_ids:
             log.error("AddRenderJob did not return a new job id.")
             return None, 0.0
@@ -582,7 +593,6 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
             time.sleep(0.5)
         else:
             log.error(f"Render timed out after {_RENDER_TIMEOUT_S}s.")
-            _safe(project.StopRendering)
             return None, 0.0
 
         # Resolve output path from the job's actual settings.
@@ -616,12 +626,20 @@ def render_audio(project, timeline, output_dir: str, fps: float = 0.0,
             log.info(f"Audio rendered: {audio_path}")
         return audio_path, offset_s
 
-    except KeyboardInterrupt:
-        if rendering:
-            log.warning("Interrupted during render. Stopping the job.")
-            _safe(project.StopRendering)
-        raise
     finally:
+        if rendering:
+            # StopRendering is global. A job that has already ended might
+            # have been followed by somebody else's export.
+            last = _safe(project.GetRenderJobStatus, job_id) or {}
+            if isinstance(last, dict) and last.get("JobStatus") == "Rendering":
+                _safe(project.StopRendering)
+        if adding_job and not job_id:
+            # Cancel can interrupt the bridge after Resolve queued the job
+            # but before it returned the id. Only our private render folder
+            # identifies that job. Another new queue entry is not ours.
+            for job in _safe(project.GetRenderJobList) or []:
+                if isinstance(job, dict) and _same_output_dir(job, output_dir):
+                    _delete_job_if_ours(project, job.get("JobId"), pre_existing_ids)
         _delete_job_if_ours(project, job_id, pre_existing_ids)
         _restore_deliver_state(project, saved_fmt, saved_mode,
                                saved_job.get("TargetDir"), saved_job.get("CustomName"),

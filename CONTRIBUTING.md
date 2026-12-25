@@ -41,14 +41,20 @@ during a long session.
 After setup, run the same audio check as the installer. It decodes the
 sample FLAC and detects speech using the platform backend.
 
+The following commands also install and run the same lint tool as CI.
+
 ```sh
-python -c "from check import check_backend; check_backend()"
+# Mac
+.venv/bin/python -c "from check import check_backend; check_backend()"
+.venv/bin/python -m pip install --upgrade flake8
+.venv/bin/python -m flake8 --select=F ./*.py tests/*.py benchmarks/*.py
 ```
 
-To run the same lint checks as CI, use the following command.
-
-```
-python -m flake8 --select=F *.py tests/*.py benchmarks/*.py
+```powershell
+# Windows
+.\.venv\Scripts\python.exe -c "from check import check_backend; check_backend()"
+.\.venv\Scripts\python.exe -m pip install --upgrade flake8
+.\.venv\Scripts\python.exe -m flake8 --select=F --exclude=.venv,.git,.venv.previous.* .
 ```
 
 F rules only, on purpose. There is no formatter, and please don't add one:

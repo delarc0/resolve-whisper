@@ -9,6 +9,9 @@ log = logging.getLogger(__name__)
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(_APP_DIR, "caption_config.json")
 
+# Semantic symbols survive both Whisper cleanup and the Reels punctuation pass.
+CAPTION_SYMBOLS = "%‰€$£¥&+="
+
 DEFAULT_CONFIG = {
     # Transcription
     "language": "sv",           # None = auto-detect, "sv" = Swedish, "en" = English

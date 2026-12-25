@@ -16,7 +16,7 @@ class TestRenderAudio(unittest.TestCase):
         self.timeline = Mock()
         self.timeline.GetName.return_value = "Sample"
         self.project = project = Mock()
-        project.GetRenderPresetList.return_value = ["Audio Only"]
+        project.GetRenderPresetList.return_value = ["Audio Only", "Master"]
         project.IsRenderingInProgress.return_value = False
         project.GetCurrentRenderFormatAndCodec.return_value = {"format": "mov", "codec": "h264"}
         project.GetCurrentRenderMode.return_value = 1
@@ -92,6 +92,22 @@ class TestRenderAudio(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.render()
         self.project.StopRendering.assert_not_called()
+        self.project.DeleteRenderJob.assert_called_with("caption")
+        self.assert_restored()
+
+    def test_callback_failure_stops_only_a_still_active_caption_render(self):
+        self.status.side_effect = ValueError("callback failed")
+        self.project.GetRenderJobStatus.side_effect = [{"JobStatus": "Rendering"}] * 2
+        with self.assertRaises(ValueError):
+            self.render()
+        self.project.StopRendering.assert_called_once()
+        self.assert_restored()
+
+    def test_cancel_after_completion_leaves_other_renders_alone(self):
+        self.status.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.render()
+        self.project.StopRendering.assert_not_called()
         self.assert_restored()
 
     def test_connection_lost_reports_error_and_cleans_up(self):
@@ -106,6 +122,8 @@ class TestRenderAudio(unittest.TestCase):
         status_file = str(Path(self.folder) / "status.json")
         Path(status_file + ".cancel").touch()
         self.status.side_effect = caption._write_status
+        self.project.GetRenderJobStatus.side_effect = None
+        self.project.GetRenderJobStatus.return_value = {"JobStatus": "Rendering"}
         with patch.object(caption, "STATUS_FILE", status_file), patch("sys.platform", "win32"):
             with self.assertRaises(KeyboardInterrupt):
                 self.render()
@@ -127,19 +145,21 @@ class TestRenderAudio(unittest.TestCase):
 
     def test_probe_restores_video_audio_and_dimensions(self):
         self.project.GetRenderJobList.side_effect = [
-            [], [{"JobId": "probe", "TargetDir": self.folder, "CustomName": "Original",
-                  "IsExportVideo": True, "IsExportAudio": False,
+            [], [{"JobId": "probe", "TargetDir": self.folder, "OutputFilename": "Original.mov",
+                  "PresetName": "Master", "IsExportVideo": True, "IsExportAudio": False,
                   "FormatWidth": 1080, "FormatHeight": 1350, "FrameRate": "23.976",
                   "AudioBitDepth": "24", "AudioSampleRate": 48000, "MarkIn": 100}],
             [self.job], [self.job],
         ]
         self.audio.touch()
         self.render()
-        self.project.SetRenderSettings.assert_any_call({
+        for key, value in {
             "ExportVideo": True, "ExportAudio": False, "FormatWidth": 1080,
             "FormatHeight": 1350, "FrameRate": 23.976, "AudioBitDepth": 24,
             "AudioSampleRate": 48000,
-        })
+        }.items():
+            self.project.SetRenderSettings.assert_any_call({key: value})
+        self.project.LoadRenderPreset.assert_called_with("Master")
         self.assert_restored()
 
 

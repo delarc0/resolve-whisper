@@ -4,7 +4,7 @@ Groups words into readable caption blocks with proper timing.
 """
 import logging
 import re
-from config import cfg
+from config import CAPTION_SYMBOLS, cfg
 
 log = logging.getLogger(__name__)
 
@@ -621,12 +621,15 @@ def strip_punct_text(text: str) -> str:
     # Replace (not delete) everything except word chars, whitespace,
     # apostrophes, hyphens, percent and the sentinels.
     text = re.sub(
-        rf"[^\w\s'’\-−+%‰€$£¥&={_DEC_COMMA}{_DEC_POINT}{_SEP_COLON}{_SEP_SLASH}]",
+        rf"[^\w\s'’\-−{re.escape(CAPTION_SYMBOLS)}{_DEC_COMMA}{_DEC_POINT}{_SEP_COLON}{_SEP_SLASH}]",
         " ", text, flags=re.UNICODE)
     text = (text.replace(_DEC_COMMA, ",").replace(_DEC_POINT, ".")
                 .replace(_SEP_COLON, ":").replace(_SEP_SLASH, "/"))
     # Trim the keepers when they sit at word edges ("'hello-" -> "hello").
-    words = [w if re.match(r"[-−]\d", w) else w.strip("'’-−") for w in text.split()]
+    words = []
+    for token in text.split():
+        word = token.strip("'’").rstrip("'’-−")
+        words.append(word if re.match(r"[-−]\d", word) else word.lstrip("'’-−"))
     return " ".join(w for w in words if w)
 
 

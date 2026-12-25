@@ -165,7 +165,7 @@ class ProgressUI:
         button_row = tk.Frame(frame, bg=th.BG)
         button_row.pack(fill="x", pady=(16, 0))
         self._button_row = button_row
-        self.cancel_button = th.make_button(
+        self.cancel_button = th.CaptionButton(
             button_row, "Cancel", "secondary", self._on_cancel)
         self.cancel_button.pack(side="right")
 
@@ -208,6 +208,10 @@ class ProgressUI:
                     self._close()
                     return
                 self._apply_status(status)
+
+            if self._cancelling and sys.platform == "win32" and not self._process_alive():
+                self._close()
+                return
 
             # Silent too long: only close if the run really is gone. A long
             # blocking Resolve call (or the machine sleeping mid-render) used
@@ -313,7 +317,7 @@ class ProgressUI:
                 self._mode = "indeterminate"
 
     def _on_cancel(self):
-        """Send SIGTERM to the caption.py process.
+        """Ask the caption process to stop and restore Deliver.
 
         The caption script has a SIGTERM handler that converts it to a
         KeyboardInterrupt, so its existing finally blocks run and the project
@@ -343,11 +347,18 @@ class ProgressUI:
         self.cancel_button.set_enabled(False)
 
         if sys.platform == "win32":
+            self._pid = pid
+            if pid and not self._process_alive():
+                self._close()
+                return
             # On Windows os.kill(SIGTERM) bypasses all of Python's cleanup.
             try:
                 with open(self.status_file + ".cancel", "w", encoding="utf-8"):
                     pass
-                self.detail_label.config(text="Waiting for the current step to finish.")
+                if pid:
+                    self.detail_label.config(text="Waiting for the current step to finish.")
+                else:
+                    self.root.after(500, self._close)
             except OSError:
                 self._cancelling = False
                 self.cancel_button.set_enabled(True)

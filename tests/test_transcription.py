@@ -74,6 +74,30 @@ class ModelSelection(unittest.TestCase):
         self.assertEqual(engine.model_name, config.MODEL_SIZE)
 
 
+    def test_lazy_cuda_failure_restarts_on_cpu_without_duplicate_words(self):
+        def result(text):
+            word = Mock(word=text, start=0.1, end=0.7, probability=0.99)
+            return Mock(text=text, words=[word], end=0.7)
+
+        def gpu_segments():
+            yield result("partial")
+            raise RuntimeError("Could not load cublas64_12.dll")
+
+        backend = Mock()
+        gpu = Mock()
+        gpu.transcribe.return_value = (gpu_segments(), None)
+        cpu = Mock()
+        cpu.transcribe.return_value = ([result("full")], None)
+        backend.WhisperModel.side_effect = [gpu, cpu]
+        with patch.multiple(config, IS_MAC=False, DEVICE="cuda", COMPUTE_TYPE="float16"), \
+                patch("platforminfo.add_cuda_dll_dir"), \
+                patch.dict(sys.modules, faster_whisper=backend):
+            engine = Transcriber()
+            segments = engine.transcribe("speech.wav")
+        self.assertEqual([seg.text for seg in segments], ["full"])
+        backend.WhisperModel.assert_called_with(config.KB_WHISPER_CT2, device="cpu", compute_type="int8")
+
+
 class SpeechTiming(unittest.TestCase):
     def setUp(self):
         self.engine = Transcriber.__new__(Transcriber)
@@ -106,6 +130,19 @@ class SpeechTiming(unittest.TestCase):
         self.assertEqual(second.kwargs["language"], "sv")
         self.assertAlmostEqual(segments[1].words[0].start, 16.508)
         self.assertIn("00:00:21,508 -->", words_to_srt(segments, offset_s=5))
+
+    def test_language_detection_pads_speech_before_computing_features(self):
+        audio = Mock(N_FRAMES=3000, N_SAMPLES=480000)
+        self.engine.model = Mock()
+        self.engine.model.dims.n_mels = 128
+        self.engine.model.detect_language.return_value = (None, {"en": 0.9, "sv": 0.1})
+        modules = {"mlx": Mock(), "mlx.core": Mock(), "mlx_whisper.audio": audio}
+        with patch.dict(sys.modules, modules):
+            lang = Transcriber._detect_language(self.engine, self.audio, [(0, 100), (500, 700)])
+        self.assertEqual(lang, "en")
+        call = audio.log_mel_spectrogram.call_args
+        self.assertEqual(len(call.args[0]), 300)
+        self.assertEqual(call.kwargs["padding"], 480000 - 300)
 
     def test_failed_detector_keeps_the_entire_recording(self):
         vad = Mock()
@@ -141,6 +178,10 @@ class WordBoundaries(unittest.TestCase):
             cues = words_to_srt([seg], strip_punctuation=True)
         for expected in ("-5", "$50", "1 500", "lab37.io"):
             self.assertIn(expected, cues.splitlines())
+
+    def test_sentence_ending_survives_filler_removal(self):
+        seg = self.segment([" Yes", " um.", " Next"], "en")
+        self.assertEqual(seg.text, "Yes. Next")
 
     def test_german_preposition_is_not_an_english_hesitation(self):
         seg = self.segment([" Morgen", " um", " acht"], "de")

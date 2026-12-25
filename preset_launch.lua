@@ -48,7 +48,10 @@ return function(TOOL, ARGS, app_dir)
     else
         PY = app_dir .. "/.venv/bin/python3"
         CAPTION = app_dir .. "/caption.py"
-        LOGFILE = "/dev/null"  -- Python opens the log after acquiring the run lock.
+        -- Capture startup failures separately. A second click must never
+        -- truncate the running job's log before the lock check.
+        local home = os.getenv("HOME")
+        LOGFILE = home and (home .. "/Library/Logs/resolve_whisper_launch.log") or "/dev/null"
     end
 
     say("Starting...")

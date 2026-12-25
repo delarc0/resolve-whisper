@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import caption
 import config
@@ -59,3 +59,21 @@ class TestFiles(unittest.TestCase):
                 caption._run_settings_dialog()
             run.return_value.returncode = 3
             self.assertIsNone(caption._run_settings_dialog())
+
+    def test_settings_failure_log_includes_build(self):
+        with patch("sys.argv", ["caption.py", "--dialog"]), \
+                patch("caption._run_settings_dialog", side_effect=RuntimeError("failed")), \
+                patch("caption._acquire_run_lock", return_value=True), \
+                patch("caption._release_run_lock"), patch("caption._attach_run_log"), \
+                patch("caption._stamp_build") as stamp:
+            self.assertEqual(caption.main(), 1)
+        stamp.assert_called_once()
+
+    def test_windows_cancel_without_status_still_requests_stop_and_closes(self):
+        with patch.dict("sys.modules", tkinter=Mock(), ui_theme=Mock()):
+            from progress_ui import ProgressUI
+        ui = Mock(_pid=None, _cancelling=False, status_file=str(self.root / "status"))
+        with patch("sys.platform", "win32"):
+            ProgressUI._on_cancel(ui)
+        self.assertTrue(Path(ui.status_file + ".cancel").exists())
+        ui.root.after.assert_called_once_with(500, ui._close)

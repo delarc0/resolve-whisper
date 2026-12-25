@@ -55,6 +55,10 @@ class TestNumbersSurvivePunctuationStripping(unittest.TestCase):
     def test_percent_kept(self):
         self.assertEqual(strip_punct_text("50% rabatt"), "50% rabatt")
 
+    def test_strip_quoted_negative_numbers(self):
+        for value in ("-5", "'-5'", "-5-", "−5’"):
+            self.assertEqual(strip_punct_text(value), value.strip("'’").rstrip("-"))
+
     def test_sentence_punctuation_still_removed(self):
         self.assertEqual(strip_punct_text("hej, vad? heter. du!"),
                          "hej vad heter du")

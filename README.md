@@ -69,7 +69,8 @@ In **Preferences > System > General**, set **External scripting using** to
 ### Try a file without Resolve
 
 After setup, run the command for your platform in the repository folder.
-It creates `swedish.srt` next to the example audio.
+It creates `swedish.srt` next to the example audio, or a numbered copy
+if you ran it before.
 
 ```sh
 # Mac
@@ -102,7 +103,10 @@ It creates `swedish.srt` next to the example audio.
    Subtitles to Timeline**. If it isn't visible, use **File > Import >
    Subtitle** and select the SRT from the output folder.
 
-![The progress window during a run](docs/progress.png)
+<p>
+  <img src="docs/settings.png" alt="Custom captions with Swedish, 42 characters per line and all caps selected" width="420" align="top">
+  <img src="docs/progress.png" alt="Transcription progress and Cancel button" width="410" align="top">
+</p>
 
 Never drag SRT files from Finder onto the timeline - Resolve 21.0.2 has a
 crash bug in its drag handler (worst on collaboration projects with locked
@@ -235,7 +239,8 @@ Check the run log for a model download or CPU fallback. Speed depends on the har
 Use the **LAB37 Auto** preset (auto-detects), or set `"language"` in `caption_config.json` for `--file` mode.
 
 **Nothing happens when I click the script**
-Make sure you have a timeline selected (not just a project open). The script needs an active timeline to work with.
+Select a timeline and run **LAB37 Check**. If the run log never starts on
+Mac, check `~/Library/Logs/resolve_whisper_launch.log` for startup errors.
 
 **Resolve crashes when dragging the SRT into the timeline**
 Known Resolve 21.0.2 bug (segfault in the drag handler, especially on cloud
@@ -293,10 +298,12 @@ the chosen SRT.
 
 ## Support
 
-Issues and pull requests are welcome. Support is best-effort. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for what to include in a report (the
-health check output and your Resolve version answer most of them) and how to
-run the tests.
+If Resolve Whisper saves you time on an edit, a GitHub star helps other
+editors find it. For [bug reports](https://github.com/delarc0/resolve-whisper/issues),
+include your Resolve version and the relevant lines from LAB37 Check.
+Remove project names and personal paths before posting.
+
+[Contributing](CONTRIBUTING.md) covers testing and pull requests.
 
 ---
 
@@ -305,8 +312,6 @@ run the tests.
 MIT - see [LICENSE](LICENSE). The Whisper models and DaVinci Resolve
 itself carry their own separate licenses. The example audio and transcripts
 are [attributed separately](benchmarks/README.md).
-
-Bugs and questions: https://github.com/delarc0/resolve-whisper/issues
 
 ---
 

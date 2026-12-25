@@ -929,9 +929,12 @@ Examples:
             if _acquire_run_lock():
                 try:
                     _attach_run_log()
+                    _stamp_build()
                     log.error("%s", exc)
                 finally:
                     _release_run_lock()
+            else:
+                log.error("%s", exc)
             return 1
         if settings is None:
             return 0
