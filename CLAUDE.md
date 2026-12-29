@@ -54,6 +54,9 @@ assisting non-technical users. Human-facing instructions live in README.md.
   audio to a pinned local VoxRex ONNX model after recognition. Match letters
   with CTC in bounded windows. Keep the text and use Whisper times if the
   timing pass fails. Commit changes only after every window succeeds.
+  The timing model is a SHA-256 pinned GitHub release asset. Keep the
+  release and filename stable. An offline upgrade can use a verified
+  earlier model from the local Hugging Face cache.
 - `srt.py` - both presets partition speech at sentence and silence boundaries.
   Podcast balances line lengths. Reels prefers held words on their own when
   that leaves enough time to read the adjacent captions.

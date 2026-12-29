@@ -17,13 +17,21 @@ The same Swedish dinner invitation takes [two captions in Podcast](examples/podc
 
 [Switch to Reels](https://delarc0.github.io/resolve-whisper/?preset=reels) · [Download the 10-second MP4](https://delarc0.github.io/resolve-whisper/resolve-whisper.mp4) · [Try your own file without Resolve](#try-a-file-without-resolve)
 
+## Resolve Studio and Resolve Whisper side by side
+
+[**Watch the 12-second comparison**](https://delarc0.github.io/resolve-whisper/compare.mp4) · [Get the audio and both SRT files](examples/comparison/)
+
+Both tracks bring in the second speaker at 5.00 seconds. Listen for “på balkongen” and watch where each one puts the line break.
+
 ## Choosing a preset
 
 Use **Podcast** for full sentences in Swedish or **Reels** for one to three words at a time. Both use [KB-Whisper](https://huggingface.co/KBLab/kb-whisper-large). For other languages, **Auto** detects the language with Whisper large-v3. **Custom** lets you set the line length, case and punctuation.
 
 On 100 recordings of people reading Swedish aloud, KB-Whisper made **25 word errors** and large-v3 made **101** across 1,030 reference words on Apple Silicon. [Reproduce the wording benchmark](benchmarks/README.md).
 
-**Check timing before export.** In the [Reels example](https://delarc0.github.io/resolve-whisper/?preset=reels), “ANDRA PLANER” appears together for one second. Reels uses speech timing to choose breaks and keeps short words with their neighbours when possible. Fast speech can still produce short cues.
+On 160 Swedish recordings where the transcript matched every word, **1,625 of 1,661 word starts** were within one frame at 25 fps of a second speech model's estimate. [See the timing test and its limits](benchmarks/README.md#word-starts-at-25-fps).
+
+**Check timing before export.** In the [Reels example](https://delarc0.github.io/resolve-whisper/?preset=reels), “ANDRA PLANER” appears together for one second. Reels uses speech timing to choose breaks and keeps short words with their neighbours when possible. Reels and Podcast can move a break by up to 80 ms to give a short cue more reading time. Fast speech can still produce short cues.
 
 ## Install
 
@@ -44,7 +52,7 @@ PATH="$(brew --prefix python@3.12)/libexec/bin:$PATH" ./setup.sh
 
 Setup prepares the configured model, Swedish by default. The first use of
 Auto or another language downloads a second model. Allow about 3 GB per
-model, plus 317 MB for Swedish timing and space for dependencies.
+model, plus 356 MB for Swedish timing and space for dependencies.
 
 ### Windows (10/11)
 
@@ -57,7 +65,7 @@ cd resolve-whisper
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-Windows setup prepares both Whisper models and the Swedish timing model (about 6.3 GB total). It
+Windows setup prepares both Whisper models and the Swedish timing model (about 6.4 GB total). It
 installs CUDA PyTorch when it detects an NVIDIA GPU. The Windows backend
 also runs on CPU.
 
@@ -179,7 +187,9 @@ large-v3. Auto and other languages always use large-v3.
 
 ### Swedish timing
 
-With Swedish selected, a local [VoxRex model](https://huggingface.co/FredrikKarlssonSpeech/wav2vec2-large-voxrex-swedish-onnx/tree/f71aa92d5cebc58399b2fcd612847ac9f295f5d6) checks the recognized words against the recording. The 317 MB download is cached and verified before loading. The timing pass leaves the text alone. If the model is unavailable, the run log reports the fallback to Whisper times. Auto and other languages skip this pass.
+With Swedish selected, [VoxRex](https://huggingface.co/KBLab/wav2vec2-large-voxrex-swedish/tree/ca70e31c06a2617bf7fe3b4fb5d387d2b19b2983) checks each word against the recording. After a pause it checks the first sound again. If you say a phrase twice, it looks for the take closest to the original word times. It leaves the transcript alone. Set the word limit to **1** in Custom to see the individual word starts.
+
+The first run downloads a [356 MB timing model](https://github.com/delarc0/resolve-whisper/releases/download/v2026.12.29/voxrex-sv-int8.onnx) and checks its SHA-256 before loading it. If you update offline, an already cached, verified copy of the earlier model still works. If neither is available, the log says that Whisper timings were kept. Auto and other languages skip this step. [See the timing tests](benchmarks/README.md#word-starts-at-25-fps).
 
 Reels avoids breaks that would leave less than a quarter second to read a cue. If the words cannot fit together, it can move a boundary by up to 80 ms. A one-word limit keeps the word starts. Review rapid exchanges and names in the timeline before export.
 
@@ -301,7 +311,7 @@ the chosen SRT.
 - Python 3.11 through 3.14 (64-bit)
 - Mac (Apple Silicon, mlx backend) or Windows 10/11 (faster-whisper backend;
   NVIDIA GPU used automatically via CUDA, else CPU)
-- About 3 GB per Whisper model, 317 MB for Swedish timing, plus Python dependencies and optional CUDA libraries
+- About 3 GB per Whisper model, 356 MB for Swedish timing, plus Python dependencies and optional CUDA libraries
 
 ## Support
 

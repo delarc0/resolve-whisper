@@ -30,30 +30,66 @@ caption timing, punctuation or line breaks.
 
 ## Caption timing
 
-On those same 100 recordings at 24 fps, the [December release](https://github.com/delarc0/resolve-whisper/releases/tag/v2026.12.25)
-produced 91 Reels cues under 250 ms out of 666. With Swedish alignment
-and the revised grouping, none of 532 cues were that short. For example,
-in row 91 the release showed “Vi” at 0.760 s, during a pause. The
-[updated version](https://github.com/delarc0/resolve-whisper/commit/84956ae245363b0af8ef2ab43854796a88de680f)
-shows “Vi satt ute” at 1.700 s. The independent estimate for “Vi” was
-1.720 s. The script below reports the short cue count for the checkout
-you run. Display time alone cannot tell you whether the text appears at
-the right moment.
+In row 91 of that sample, the
+[December 25 release](https://github.com/delarc0/resolve-whisper/releases/tag/v2026.12.25)
+displayed “Vi” at 0.760 s, during a pause. The current Reels cue “Vi satt ute”
+starts at 1.700 s. A second speech model put “Vi” at 1.720 s.
 
-For a separate start-time check, we aligned the reference words to the
-audio with torchaudio MMS_FA. We kept the 86 recordings where the recognized
-words matched the reference, so the same 871 words could be compared.
-The median absolute difference between the word starts and MMS estimates
-fell from 140 ms to 12 ms. The 90th percentile fell from 280 ms to 32 ms.
-MMS estimates are machine-generated, and we used these clips during
-development. This is a regression check on read speech. Fast conversations
-and overlapping speakers still need review.
+### Word starts at 25 fps
+
+We compared the [previous timing code](https://github.com/delarc0/resolve-whisper/commit/7f6475a05802323df9df6bf5b8639805933a64eb)
+and its 317 MB model with the new alignment and 356 MB model. All three passes
+received the same KB-Whisper words, timestamps and original mono audio.
+One frame is 40 ms.
+
+| Timing pass | Within 40 ms | Over 100 ms early | Over 100 ms late | Median absolute difference | 90th percentile |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous code and model | 1,574 / 1,661 | 48 | 3 | 12 ms | 32 ms |
+| Previous code, new model | 1,607 / 1,661 | 16 | 4 | 12 ms | 28 ms |
+| New code and model | 1,625 / 1,661 | 4 | 2 | 12 ms | 28 ms |
+
+The reference is [MMS_FA](https://docs.pytorch.org/audio/stable/generated/torchaudio.pipelines.MMS_FA.html),
+a second automatic aligner. It gives a useful cross-check, with no human
+judgement of when a subtitle feels right. Only recordings whose entire
+normalized transcript matched the reference count toward word timing.
+Early and late mean strictly more than 100 ms before or after MMS_FA.
+
+The first 100 clips are the wording sample above. We then walked the same
+shard in order, skipping any speaker or normalized prompt already seen in
+the selected clips, until we had 100 more. We used both sets for development.
+The [reference file](word-starts.json) lists the zero-based row index and
+word starts in milliseconds.
+
+Of 200 recordings, 160 had an exact transcript. On the first 100 clips,
+853 of 871 measured words landed within one frame. On the second 100,
+772 of 790 did. Across all 200 recordings, none of 1,087 Reels captions
+lasted less than 250 ms.
+
+We also checked a 10-minute, 20-second interview. Of 1,880 recognized
+words, 1,451 started within 40 ms of the second model's estimate, up from
+1,252. Here both aligners used the recognized text, which can contain
+errors. Three of 831 Reels captions and none of 341 Podcast captions
+lasted less than 250 ms. Check fast exchanges before delivery. This private
+recording is excluded from the public benchmark.
+
+As a separate check, we joined two copies of the 6.48-second example
+recording with 12 seconds of silence. Both sets of 11 words survived.
+Reels displayed “Ska du med” at 0.724 s and again at 19.200 s.
+
+### Timing model
+
+The [release asset](https://github.com/delarc0/resolve-whisper/releases/download/v2026.12.29/voxrex-sv-int8.onnx)
+comes from [KBLab's Swedish VoxRex model](https://huggingface.co/KBLab/wav2vec2-large-voxrex-swedish/tree/ca70e31c06a2617bf7fe3b4fb5d387d2b19b2983)
+([CC0](https://creativecommons.org/publicdomain/zero/1.0/)). The ONNX export uses
+opset 17 with dynamic sequence length and per-channel signed int8 quantization
+for MatMul weights. The file is 356,173,219 bytes. Its SHA-256 is
+`2c6f3a03b14e126fdeaf097dfdab850ef934601fc5720c30fc1a8d6f5735dd9d`.
 
 ## Run it on Apple Silicon
 
 From the repository root after [Mac setup](../README.md#mac-apple-silicon),
 run the following commands. The data download is about 124 MB. Each model
-uses about 3 GB. Swedish timing uses one additional 317 MB download.
+uses about 3 GB. Swedish timing uses one additional 356 MB download.
 The extra packages are only needed for this comparison.
 
 ```sh
@@ -65,6 +101,21 @@ curl -fL 'https://huggingface.co/datasets/KlangAI/klang-dialects/resolve/4117db6
 The script uses default settings in memory and leaves your config file
 alone. It stops if the Swedish run falls back to stock Whisper or loads a
 local conversion. Decoder retries and library versions can affect the count.
+
+For the timing comparison, use the same shard and environment. The script
+prints the first 100 clips, the second 100, then the combined result.
+
+```sh
+.venv/bin/python benchmarks/timing.py /tmp/klang-sv-clean.parquet
+```
+
+To regenerate the reference separately, use an environment with PyTorch,
+torchaudio, PyArrow, NumPy and soundfile. This downloads MMS_FA on first use.
+The command writes a new file and leaves the published estimates alone.
+
+```sh
+python benchmarks/timing.py /tmp/klang-sv-clean.parquet --make-reference /tmp/word-starts.json
+```
 
 Dataset and [example recording](../examples/swedish.flac) by Klang, 2026,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The example is

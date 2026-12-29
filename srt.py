@@ -415,7 +415,9 @@ def words_to_captions(segments: list, fps: float = 24.0,
     for i, stretch in enumerate(stretches):
         after = stretches[i + 1][0].start if i + 1 < len(stretches) else float("inf")
         captions.extend(_partition_stretch(stretch, max_chars, max_lines, max_dur, max_words, after))
-    if max_words > 1:
+    # A short reply between sentences can flash just as quickly as a
+    # Reels fragment. Only word-by-word mode requires exact starts.
+    if max_words != 1:
         _ease_short_cues(captions, min(min_dur, max_dur, _SHORT_CUE))
 
     # Enforce minimum duration and add gaps

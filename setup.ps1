@@ -132,7 +132,7 @@ New-Item -ItemType Directory -Force -Path $captionsDir | Out-Null
 if ($SkipModelDownload) {
     Write-Host "  [4/4] Models will download on first use."
 } else {
-    Write-Host "  [4/4] Preparing models (~3 GB each, plus 317 MB for Swedish timing)..."
+    Write-Host "  [4/4] Preparing models (~3 GB each, plus 356 MB for Swedish timing)..."
 # Pre-fetch the model the shipped presets actually use. The Swedish presets
 # route to KB-Whisper, so fetching only large-v3 left a second ~3 GB download
 # to happen mid-run, after the timeline audio had already been rendered.

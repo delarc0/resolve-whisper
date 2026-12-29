@@ -1,4 +1,6 @@
 """Small acoustic fixtures. No network, downloaded models or Resolve needed."""
+import hashlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -91,6 +93,105 @@ class Alignment(unittest.TestCase):
         alignment.align_swedish([s], self.audio)
         self.assertEqual((s.start, s.end), (0, 0.35))
 
+    def test_post_pause_phrase_can_start_after_whispers_end(self):
+        # Both words shifted together. The second anchors the first.
+        self.model.run.return_value = [logits(90, [
+            (54, "V"), (56, "I"), (59, "|"), (62, "T"), (65, "V"), (68, "Å"),
+        ])[None]]
+        s = segment(("Vi", 0, 0.98), ("två.", 0.98, 1.4))
+        alignment.align_swedish([s], self.audio)
+        self.assertAlmostEqual(s.start, 1.06)
+        self.assertAlmostEqual(s.words[1].start, 1.22)
+        self.assertLessEqual(s.words[0].end, s.words[1].start)
+
+    def test_another_pause_is_not_evidence_for_a_late_start(self):
+        self.model.run.return_value = [logits(98, [
+            (54, "V"), (56, "I"), (59, "|"), (80, "N"), (82, "U"),
+        ])[None]]
+        s = segment(("Vi", 0, 0.98), ("nu.", 0.98, 1.4))
+        alignment.align_swedish([s], self.audio)
+        self.assertEqual(s.start, 0)
+
+    def test_repeated_take_uses_whole_nearby_word_only_once(self):
+        # Greedy decoding hears the first "vi". The stronger later path
+        # through "vi två" must not steal it or reuse it for both words.
+        peaks = logits(96, [
+            (6, "V"), (7, "V"), (9, "I"), (12, "|"), (48, "V"), (50, "I"),
+            (52, "|"), (54, "T"), (57, "V"), (60, "Å"),
+        ])
+        peaks[6:8, alignment._IDS["V"]] = 9
+        self.model.run.return_value = [peaks[None]]
+        s = segment(("Vi", 0, 1.01), ("två.", 1.01, 1.4))
+        alignment.align_swedish([s], self.audio)
+        self.assertAlmostEqual(s.start, 0.10)
+        self.assertAlmostEqual(s.words[0].end, 0.28)
+        self.assertAlmostEqual(s.words[1].start, 1.06)
+
+        s = segment(("Vi", 0, 0.24), ("vi", 0.24, 1.01), ("två.", 1.01, 1.4))
+        alignment.align_swedish([s], self.audio)
+        self.assertAlmostEqual(s.start, 0.10)
+        self.assertAlmostEqual(s.words[1].start, 0.94)
+
+    def test_partial_word_is_not_a_repeat(self):
+        peaks = logits(90, [(6, "V"), (8, "I"), (10, "N"), (12, "|"),
+                            (49, "V"), (51, "I"), (53, "|"), (55, "N"), (58, "U")])
+        self.model.run.return_value = [peaks[None]]
+        s = segment(("Vi", 0, 1.0), ("nu", 1.0, 1.3))
+        alignment.align_swedish([s], self.audio)
+        self.assertAlmostEqual(s.start, 0.96)
+
+    def test_soft_leading_sound_can_anchor_a_word_nearby(self):
+        peaks = logits(60, [(18, "O"), (20, "C"), (22, "H")])
+        peaks[18, alignment._IDS["O"]] = 7.5  # ~38%, below the old threshold
+        self.model.run.return_value = [peaks[None]]
+        s = segment(("och", 0, 0.35))
+        alignment.align_swedish([s], self.audio)
+        self.assertAlmostEqual(s.start, 0.34)
+
+    def test_weak_word_between_clear_neighbours_cannot_block_a_phrase(self):
+        # Like "och jag orkade" after a breath. The old start of "jag"
+        # is also where the recording places the start of "och".
+        peaks = logits(80, [(17, "O"), (18, "C"), (20, "H"), (22, "|"),
+                            (23, "J"), (24, "A"), (25, "G"), (27, "|"),
+                            (29, "O"), (31, "R"), (33, "K"), (35, "A"),
+                            (37, "D"), (39, "E")])
+        peaks[23:26] = np.minimum(peaks[23:26], 1)
+        peaks[23:26, 0] = 8
+        self.model.run.return_value = [peaks[None]]
+        s = segment(("och", 0, 0.32), ("jag", 0.32, 0.46), ("orkade", 0.46, 0.81))
+        alignment.align_swedish([s], self.audio)
+        self.assertEqual([round(w.start, 2) for w in s.words], [0.32, 0.44, 0.56])
+
+    def test_second_letter_only_supports_a_nearby_match(self):
+        peaks = logits(80, [(49, "V"), (50, "I")])
+        peaks[49, alignment._IDS["V"]] = 4
+        self.model.run.return_value = [peaks[None]]
+        near = segment(("Vi", 0.50, 1.10))
+        alignment.align_swedish([near], self.audio)
+        self.assertAlmostEqual(near.start, 1.06)
+        far = segment(("Vi", 0, 1.10))
+        alignment.align_swedish([far], self.audio)
+        self.assertEqual(far.start, 0)
+
+    def test_clipped_opening_retries_once_with_more_context(self):
+        # The beginning of a long word was outside the first audio window.
+        clipped = logits(45, [(0, "S"), (2, "K"), (4, "A")])
+        clipped[0, alignment._IDS["S"]] = 3
+        full = logits(90, [(26, "S"), (30, "K"), (33, "A")])
+        self.model.run.side_effect = [[clipped[None]], [full[None]]]
+        s = segment(("Ska", 1.4, 1.72))
+        alignment.align_swedish([s], self.audio)
+        self.assertAlmostEqual(s.start, 0.70)
+        self.assertEqual(self.model.run.call_count, 2)
+
+    def test_clipped_opening_does_not_read_into_an_earlier_take(self):
+        clipped = logits(45, [(0, "S"), (2, "K"), (4, "A")])
+        clipped[0, alignment._IDS["S"]] = 3
+        self.model.run.return_value = [clipped[None]]
+        s = segment(("2", 0.0, 0.3), ("Ska", 1.0, 1.32))
+        alignment.align_swedish([s], self.audio)
+        self.assertEqual(self.model.run.call_count, 1)
+
     def test_error_in_second_window_does_not_commit_first(self):
         self.model.run.side_effect = [self.model.run.return_value, RuntimeError("offline")]
         s = segment(("Ö", 0, 0.35), ("i", 1.5, 1.8))
@@ -125,14 +226,57 @@ class Alignment(unittest.TestCase):
                 Transcriber._finish_timing([segment(("Ö", 0, 0.5))], self.audio, None)
         self.model.run.assert_not_called()
 
-    def test_checksum_rejects_bad_download(self):
-        hub = Mock()
-        with tempfile.TemporaryDirectory() as folder, patch.dict("sys.modules", huggingface_hub=hub):
-            path = Path(folder) / "model.onnx"
-            path.write_bytes(b"truncated")
-            hub.hf_hub_download.return_value = path
-            with self.assertRaisesRegex(ValueError, "checksum"):
+
+class TimingCache(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = Path(directory.name)
+        self.hub = Mock()
+        self.hub.constants.HF_HOME = directory.name
+        self.hub.constants.HF_HUB_OFFLINE = False
+        digest = hashlib.sha256(b"model").hexdigest()
+        self.enterContext(patch.dict("sys.modules", huggingface_hub=self.hub))
+        self.enterContext(patch.multiple(alignment, _SIZE=5, _SHA256=digest))
+        self.open = self.enterContext(patch("alignment.urlopen"))
+
+    def test_verified_cache_works_offline_and_corruption_is_repaired(self):
+        self.open.side_effect = [io.BytesIO(b"model"), io.BytesIO(b"model")]
+        path = Path(alignment.prepare_model())
+        self.hub.constants.HF_HUB_OFFLINE = True
+        self.assertEqual(alignment.prepare_model(), str(path))
+        self.assertEqual(self.open.call_count, 1)
+        self.hub.constants.HF_HUB_OFFLINE = False
+        path.write_bytes(b"wrong")
+        self.assertEqual(alignment.prepare_model(), str(path))
+        self.assertEqual(path.read_bytes(), b"model")
+        self.assertEqual(self.open.call_count, 2)
+
+    def test_invalid_download_leaves_no_partial_file(self):
+        for data in (b"short", b"cut", b"longer"):
+            self.open.return_value = io.BytesIO(data)
+            with self.assertRaises(ValueError):
                 alignment.prepare_model()
+            self.assertEqual(list((self.folder / "resolve-whisper").iterdir()), [])
+
+    def test_offline_fallback_only_reads_and_checks_the_old_cache(self):
+        self.hub.constants.HF_HUB_OFFLINE = True
+        path = self.folder / "old.onnx"
+        path.write_bytes(b"truncated")
+        self.hub.hf_hub_download.return_value = str(path)
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            alignment.prepare_model()
+        self.open.assert_not_called()
+        self.assertTrue(self.hub.hf_hub_download.call_args.kwargs["local_files_only"])
+
+    def test_interrupted_download_falls_back_to_verified_cache(self):
+        self.open.side_effect = TimeoutError
+        old = self.folder / "old.onnx"
+        self.hub.hf_hub_download.return_value = str(old)
+        with self.assertLogs("alignment", "WARNING"), patch("alignment._verified", return_value=True) as verify:
+            self.assertEqual(alignment.prepare_model(), str(old))
+        self.assertEqual(verify.call_args.args[0], old)
+        self.assertTrue(self.hub.hf_hub_download.call_args.kwargs["local_files_only"])
 
 
 class DisplayTime(unittest.TestCase):
@@ -160,6 +304,18 @@ class DisplayTime(unittest.TestCase):
             for x, y in zip(c, c[1:]):
                 self.assertGreaterEqual(round(x["end"] * 1000) - round(x["start"] * 1000), 250)
                 self.assertLessEqual(x["end"], y["start"])
+
+    def test_short_podcast_reply_gets_reading_time_without_shifting_the_rest(self):
+        config.cfg.update(max_words_per_caption=0, max_chars_per_line=42)
+        s = segment(("Jaså?", 0, 1.26), ("Ja!", 1.4, 1.46),
+                    ("Precis.", 1.54, 2.4), ("Fortsätt.", 3, 4))
+        cues = words_to_captions([s], fps=25)
+        self.assertEqual([c["text"] for c in cues], [w.text for w in s.words])
+        self.assertAlmostEqual(cues[1]["end"] - cues[1]["start"], 0.25)
+        self.assertAlmostEqual(cues[1]["start"], 1.345)
+        self.assertAlmostEqual(cues[2]["start"], 1.595)
+        self.assertAlmostEqual(cues[3]["start"], 3)
+        self.assertTrue(all(x["end"] <= y["start"] for x, y in zip(cues, cues[1:])))
 
     def test_exact_single_word_starts_and_natural_gaps(self):
         config.cfg["max_words_per_caption"] = 1
