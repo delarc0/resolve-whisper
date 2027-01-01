@@ -1,12 +1,17 @@
-# Apple Silicon, Python 3.11-3.14. pip picks the newest compatible wheels.
-# MLX 0.33 requires macOS 15. Older systems use the latest build for their OS.
-mlx>=0.29.3,<0.34
+# Apple Silicon, macOS 14+, Python 3.11-3.14. pip picks the newest compatible wheels.
+# MLX 0.33 requires macOS 15. macOS 14 uses 0.32.5.
+mlx>=0.32.5,<0.34
 # Transcriber configures the cached model through this version of ModelHolder.
 mlx-whisper==0.4.3
-huggingface-hub>=2.8.0,<3
+huggingface-hub>=2.9.0,<3
 filelock>=4.7.0
 soundfile>=0.14.0,<1
-numpy>=2.4.6,<3
-# Split at long pauses before word alignment. Silero also installs torch.
+# Keep the resolver from picking an old Numba beta to get NumPy 2.6.
+numba>=0.68.1
+# NumPy 2.4 is the last line for Python 3.11.
+numpy>=2.4.6,<3; python_version == "3.11"
+numpy>=2.5.5,<3; python_version >= "3.12"
+# Split at long pauses before word alignment.
 silero-vad==6.3
-onnxruntime>=1.23.2,<2
+torch>=2.16.0,<3
+onnxruntime>=1.32.0,<2

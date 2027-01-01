@@ -1,7 +1,9 @@
 """Model selection and source timing without downloading weights in CI."""
+import importlib.util
 import sys
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -9,7 +11,25 @@ import numpy as np
 
 import config
 from srt import words_to_srt
-from transcribe import Transcriber
+from transcribe import Transcriber, decode_audio_pyav
+
+
+@unittest.skipUnless(importlib.util.find_spec("av"), "PyAV is installed by the Windows setup")
+class PyAVDecoding(unittest.TestCase):
+    def test_stereo_resampling_preserves_silence_and_flushes_tail(self):
+        # One second of silence, then a constant signal in the right channel only.
+        stereo = np.zeros((2 * 48000, 2), dtype="<i2")
+        stereo[48000:, 1] = 16384
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "röst.wav"
+            with wave.open(str(path), "wb") as wav:
+                wav.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+                wav.writeframes(stereo.tobytes())
+            audio = decode_audio_pyav(str(path))
+        self.assertEqual(audio.dtype, np.float32)
+        self.assertEqual(audio.shape, (32000,))
+        np.testing.assert_array_equal(audio[:15980], 0)
+        np.testing.assert_allclose(audio[16020:], 0.25, atol=1 / 32768)
 
 
 class ModelSelection(unittest.TestCase):
@@ -85,7 +105,6 @@ class ModelSelection(unittest.TestCase):
 
         config.cfg["align_swedish"] = False
         backend = Mock()
-        backend.audio.decode_audio.return_value = np.ones(16000, dtype=np.float32)
         backend.vad.get_speech_timestamps.return_value = [{"start": 0, "end": 16000}]
         gpu = Mock()
         gpu.transcribe.return_value = (gpu_segments(), None)
@@ -94,7 +113,8 @@ class ModelSelection(unittest.TestCase):
         backend.WhisperModel.side_effect = [gpu, cpu]
         with patch.multiple(config, IS_MAC=False, DEVICE="cuda", COMPUTE_TYPE="float16"), \
                 patch("platforminfo.add_cuda_dll_dir"), \
-                patch.dict(sys.modules, {"faster_whisper": backend, "faster_whisper.audio": backend.audio,
+                patch("transcribe.decode_audio_pyav", return_value=np.ones(16000, dtype=np.float32)), \
+                patch.dict(sys.modules, {"faster_whisper": backend,
                                          "faster_whisper.vad": backend.vad}):
             engine = Transcriber()
             segments = engine.transcribe("speech.wav")

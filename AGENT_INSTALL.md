@@ -104,12 +104,13 @@ Check and report each of these before touching anything:
 
 ```
 uname -m                      # must be arm64 (Apple Silicon). Intel Macs are NOT supported.
-sw_vers -productVersion       # macOS 13+ recommended
+sw_vers -productVersion       # macOS 14+ required
 df -h ~                       # ~3 GB per model, 356 MB for Swedish timing, plus dependencies
 ls "/Applications/DaVinci Resolve/DaVinci Resolve.app"   # Resolve must be installed
 xcode-select -p               # command line tools (needed for git/brew)
 ```
 
+- **macOS 13 or earlier** → stop before updating this checkout or its Python environment. Current MLX and PyTorch builds require macOS 14 or newer.
 - **Intel Mac** → stop. The tool needs Apple Silicon (mlx). There is no
   Intel Mac backend; Windows with an NVIDIA GPU is the alternative.
 - **Resolve missing** → the user must install DaVinci Resolve **Studio**

@@ -16,6 +16,11 @@ echo "  LAB37 TOOLS: Resolve Whisper - update"
 echo "  ========================================"
 echo ""
 
+if [ "$(uname -s)" = Darwin ] && [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 14 ]; then
+    echo "  ERROR: Resolve Whisper requires macOS 14 or newer for current MLX and PyTorch builds."
+    exit 1
+fi
+
 if [ ! -e "$APP_DIR/.git" ]; then
     echo "  This install is not a git checkout (downloaded as a ZIP?), so it"
     echo "  can't update itself. Re-install with:"

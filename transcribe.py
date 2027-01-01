@@ -162,6 +162,33 @@ def _caption_segment(text, raw_words, language, offset=0.0, limit=float("inf")):
     return Segment(" ".join(w.text for w in words), words[0].start, words[-1].end, words)
 
 
+def decode_audio_pyav(audio_path: str):
+    """Decode the first audio stream to the mono 16 kHz array faster-whisper accepts."""
+    import av
+    import numpy as np
+
+    # faster-whisper 1.2.1's file reader passes metadata_errors to av.open,
+    # an option removed in PyAV 19. Keep the same signed 16-bit conversion.
+    pcm = bytearray()
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+
+    def resample(frame):
+        for chunk in resampler.resample(frame):
+            pcm.extend(chunk.to_ndarray().tobytes())
+
+    with av.open(audio_path) as source:
+        for packet in source.demux(audio=0):
+            try:
+                frames = packet.decode()
+            except av.error.InvalidDataError:
+                continue
+            for frame in frames:
+                frame.pts = None  # Keep the sample clock across timestamp discontinuities.
+                resample(frame)
+        resample(None)  # Flush the last partial frame.
+    return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+
+
 def _swedish_timing():
     return cfg["align_swedish"] and (cfg["language"] or "").lower() == "sv"
 
@@ -317,10 +344,9 @@ class Transcriber:
             raise TranscriptionError("faster-whisper model is unavailable")
         # Decode once, before the backend removes silence for VAD. Use
         # the same source clock for recognition and alignment as on Mac.
-        from faster_whisper.audio import decode_audio
         from faster_whisper.vad import get_speech_timestamps
 
-        audio = decode_audio(str(audio_path), sampling_rate=16000)
+        audio = decode_audio_pyav(str(audio_path))
         speech = get_speech_timestamps(audio, min_silence_duration_ms=1000, speech_pad_ms=400)
         if not speech:
             return self._finish_timing([], audio, on_progress)

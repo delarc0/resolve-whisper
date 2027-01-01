@@ -14,6 +14,11 @@ if [ "$(uname -m)" != arm64 ]; then
     echo "  ERROR: Run setup on Apple Silicon from an arm64 Terminal."
     exit 1
 fi
+if [ "$(uname -s)" = Darwin ] && [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 14 ]; then
+    echo "  ERROR: Resolve Whisper requires macOS 14 or newer for current MLX and PyTorch builds."
+    exit 1
+fi
+
 # Resolve opens Terminal without the PATH used during first install.
 # Prefer the working environment, then try the documented Homebrew version.
 for candidate in "$PY" python3.12 /opt/homebrew/bin/python3.12 python3 python3.14 python3.13 python3.11; do

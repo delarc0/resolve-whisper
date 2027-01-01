@@ -201,7 +201,6 @@ class Alignment(unittest.TestCase):
 
     def test_windows_pass_uses_original_audio_and_keeps_progress_monotonic(self):
         backend = Mock()
-        backend.decode_audio.return_value = self.audio
         backend.get_speech_timestamps.return_value = [
             {"start": 0, "end": 8000}, {"start": 24000, "end": 30000}]
         engine = Transcriber.__new__(Transcriber)
@@ -210,7 +209,8 @@ class Alignment(unittest.TestCase):
         engine.model.transcribe.return_value = ([Mock(words=[word], text="Ö", end=0.34)],
                                                 Mock(duration=2.0))
         progress = []
-        with patch.dict("sys.modules", {"faster_whisper.audio": backend, "faster_whisper.vad": backend}):
+        with patch("transcribe.decode_audio_pyav", return_value=self.audio), \
+                patch.dict("sys.modules", {"faster_whisper.vad": backend}):
             segments = engine._transcribe_faster_whisper("example.wav", progress.append)
         self.assertIs(engine.model.transcribe.call_args.args[0], self.audio)
         options = engine.model.transcribe.call_args.kwargs

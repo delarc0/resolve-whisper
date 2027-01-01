@@ -65,6 +65,28 @@ class TestUpdate(unittest.TestCase):
         subprocess.run(["git", "stash", "pop", "-q"], cwd=self.checkout, check=True, timeout=15)
         self.assertEqual(broken.read_text(), "invalid python!")
 
+    @unittest.skipIf(os.name == "nt", "Mac installer")
+    def test_macos_13_stops_before_touching_checkout_or_environment(self):
+        for name, body in (("uname", 'case "$1" in -m) echo arm64;; -s) echo Darwin;; esac'),
+                           ("sw_vers", "echo 13.7.8")):
+            stub = self.root / name
+            stub.write_text("#!/bin/sh\n" + body + "\n")
+            stub.chmod(0o755)
+        shutil.copy(Path(__file__).resolve().parents[1] / "setup.sh", self.checkout)
+        # Expose only the tools needed for the preflight, never real package managers.
+        for tool in ("dirname", "cut"):
+            target = shutil.which(tool)
+            assert target is not None, tool
+            (self.root / tool).symlink_to(target)
+        with patch.dict(os.environ, PATH=str(self.root)):
+            for script in ("setup.sh", "update.sh"):
+                result = subprocess.run(["/bin/bash", script], cwd=self.checkout, capture_output=True,
+                                        text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("requires macOS 14", result.stdout)
+                self.assertEqual(self.edit.read_text(), "keep this")
+                self.assertFalse((self.checkout / ".venv").exists())
+
     def test_failed_fetch_does_not_stash(self):
         self.remote.rename(self.root / "unavailable")
         self.update()

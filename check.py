@@ -39,9 +39,9 @@ def check_backend():
         audio = Transcriber._load_mono_16k(sample)
         speech = get_speech_timestamps(audio, load_silero_vad(onnx=True))
     else:
-        from faster_whisper.audio import decode_audio
         from faster_whisper.vad import get_speech_timestamps
-        audio = decode_audio(sample)
+        from transcribe import decode_audio_pyav
+        audio = decode_audio_pyav(sample)
         speech = get_speech_timestamps(audio)
     if len(audio) != 103680 or not speech:
         raise RuntimeError("Expected 6.48 seconds of audio with speech in examples/swedish.flac")

@@ -41,6 +41,8 @@ For help from an AI assistant, see the [assisted install guide](AGENT_INSTALL.md
 
 ### Mac (Apple Silicon)
 
+Use macOS 14 or newer. The last [MLX](https://osv.dev/vulnerability/PYSEC-2025-138) and [PyTorch](https://osv.dev/vulnerability/PYSEC-2025-194) builds for macOS 13 have known security issues.
+
 Run these commands in Terminal with Git and [Homebrew](https://brew.sh/) installed.
 
 ```sh
@@ -309,7 +311,7 @@ the chosen SRT.
 
 - DaVinci Resolve Studio 18+ for the timeline workflow. File mode runs independently.
 - Python 3.11 through 3.14 (64-bit)
-- Mac (Apple Silicon, mlx backend) or Windows 10/11 (faster-whisper backend;
+- Mac (Apple Silicon, macOS 14+, MLX backend) or Windows 10/11 (faster-whisper backend;
   NVIDIA GPU used automatically via CUDA, else CPU)
 - About 3 GB per Whisper model, 356 MB for Swedish timing, plus Python dependencies and optional CUDA libraries
 

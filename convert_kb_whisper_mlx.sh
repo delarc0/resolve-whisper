@@ -3,6 +3,7 @@
 # Runs standalone in a scratch venv so nothing touches the tool's own .venv.
 set -euo pipefail
 
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORK="${TMPDIR:-/tmp}/resolve-whisper-kbconv"
 OUT="$HOME/.cache/lab37-whisper/kb-whisper-large-mlx"
 LOG="$WORK/convert.log"
@@ -25,7 +26,8 @@ fi
 PY="$WORK/venv/bin/python"
 "$PY" -m pip install --quiet --upgrade pip
 echo "--- installing deps (mlx, torch, transformers) ---"
-"$PY" -m pip install --quiet --upgrade --upgrade-strategy eager mlx numpy tqdm huggingface_hub transformers torch \
+"$PY" -m pip install --quiet --upgrade --upgrade-strategy eager \
+    -c "$APP_DIR/requirements-mac.txt" mlx numpy tqdm huggingface-hub transformers torch \
     tiktoken scipy more-itertools numba
 
 # 2. mlx-examples carries the whisper converter (not shipped in the pip pkg).

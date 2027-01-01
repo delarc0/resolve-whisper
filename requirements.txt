@@ -2,10 +2,11 @@
 # when nvidia-smi reports a GPU.
 faster-whisper==1.2.1
 ctranslate2>=4.9.5,<5
-# faster-whisper 1.2.1 calls av.open(metadata_errors=...), removed in PyAV 19.
-av>=18.1.1,<19
+# Decode with PyAV directly before passing samples to faster-whisper.
+av>=19.2.0,<20
 numpy>=2.4.6,<3
+numpy>=2.6.0; python_version >= "3.12" and sys_platform == "win32"
 filelock>=4.7.0
 # Direct imports for the pinned Swedish timing model (also used by faster-whisper).
-onnxruntime>=1.23.2,<2
-huggingface-hub>=2.8.0,<3
+onnxruntime>=1.32.0,<2
+huggingface-hub>=2.9.0,<3
