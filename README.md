@@ -206,6 +206,10 @@ timeline start rather than risk shifting them wrongly.
 
 ## Updating
 
+**Mac upgrades require macOS 14 or newer.** On macOS 13 or earlier, keep your
+current installation and skip the commands below. Older updaters can change
+files before setup checks the macOS version.
+
 ```
 ./update.sh          # Mac
 .\update.ps1         # Windows

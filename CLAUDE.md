@@ -145,6 +145,9 @@ site explain why. Summary so they aren't "simplified" away:
 - Lint: `uvx flake8 --select=F *.py tests/*.py` - F rules only (undefined
   names, dead imports). Same gate as CI. No formatter, deliberately: the
   workarounds in here only make sense next to the comments explaining them.
+- Before a Mac install or upgrade, check `sw_vers -productVersion`. On macOS 13
+  or earlier, leave the checkout and environment untouched. Older updaters
+  can change the checkout before setup checks the OS.
 - Updating an install is `./update.sh` / `.\update.ps1` (pull + setup).
   Never tell a user to `git pull` alone: the presets are copies inside
   Resolve's Scripts folder and would stay stale.

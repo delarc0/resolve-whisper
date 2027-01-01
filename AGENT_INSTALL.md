@@ -22,6 +22,10 @@ password.
 
 ## Already installed? Update instead
 
+**On Mac, run `sw_vers -productVersion` first.** If the major version is below
+14, stop and leave the installation untouched. Older update scripts can stash
+edits and pull new files before setup checks the OS version.
+
 If the tool is already installed and the user just needs the latest version,
 do THIS section and stop. Do not re-run the whole install.
 
